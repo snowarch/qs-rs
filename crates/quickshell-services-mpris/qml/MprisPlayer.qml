@@ -85,6 +85,14 @@ QtObject {
         position = _shownPosition
         _inPosition = false
     }
+    // qs-rs ("mpris-sync-position"): asks the player where it is now. Quickshell only extrapolates from the last report,
+    // so a player that moves without a Seeked signal drifts until its state changes. A page that stopped publishing
+    // (an ad, a lost media session) answers 0 with no length while it plays: that answer is not followed.
+    function syncPosition() { if (positionSupported) MprisCore.readPosition(dbusName) }
+    function _positionRead(us) {
+        if (!lengthSupported || (us === 0 && position > 2)) return
+        _setPositionUs(us)
+    }
     function _setPositionUs(us) {
         _positionUs = us
         _stamp = Date.now()

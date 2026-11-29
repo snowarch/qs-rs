@@ -109,7 +109,8 @@ pub const COMPAT_VERSION: (i32, i32) = (0, 3);
 /// rin-glass-shape-v1, so compositor glass draws the shell's own signed-distance shape.
 /// "ipc-call": the Quickshell.Io `Ipc` singleton; `Ipc.call(target, function, args)` runs an
 /// IpcHandler function in the shell's own process.
-pub const FEATURES: &[&str] = &["webengine", "screencopy-luminance", "toplevel-capture", "niri-window-capture", "native-spring", "screencopy-source-rect", "field-region", "field-corners", "toplevel-image-copy", "ipc-call", "rin-window-view", "glass-shape"];
+/// "mpris-sync-position": MprisPlayer.syncPosition() asks the player for its position now.
+pub const FEATURES: &[&str] = &["webengine", "screencopy-luminance", "toplevel-capture", "niri-window-capture", "native-spring", "screencopy-source-rect", "field-region", "field-corners", "toplevel-image-copy", "ipc-call", "rin-window-view", "glass-shape", "mpris-sync-position"];
 
 #[derive(Default)]
 pub struct QuickshellGlobalRust {}

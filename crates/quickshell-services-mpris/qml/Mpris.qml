@@ -30,6 +30,7 @@ QtObject {
             }
         }
         function onSeeked(name, us) { root._players[name]?._setPositionUs(us) }
+        function onPositionRead(name, us) { root._players[name]?._positionRead(us) }
         function onPlayerRemoved(name) {
             const p = root._players[name]
             if (!p) return

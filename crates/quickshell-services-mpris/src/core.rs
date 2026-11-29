@@ -22,6 +22,11 @@ pub mod qobject {
         /// Calls a method without arguments (Play, Pause, Next, Raise, ...).
         #[qinvokable]
         fn call(self: &MprisCore, name: &QString, iface: &QString, method: &QString);
+        /// Asks a player where it is now, answered by positionRead (qs-rs: Quickshell only
+        /// extrapolates from the last report).
+        #[qinvokable]
+        #[cxx_name = "readPosition"]
+        fn read_position(self: &MprisCore, name: &QString);
         #[qinvokable]
         fn seek(self: &MprisCore, name: &QString, offset_us: i64);
         #[qinvokable]
@@ -47,6 +52,9 @@ pub mod qobject {
         fn properties_changed(self: Pin<&mut MprisCore>, name: QString, iface: QString, json: QString);
         #[qsignal]
         fn seeked(self: Pin<&mut MprisCore>, name: QString, position_us: i64);
+        #[qsignal]
+        #[cxx_name = "positionRead"]
+        fn position_read(self: Pin<&mut MprisCore>, name: QString, position_us: i64);
         #[qsignal]
         #[cxx_name = "playerRemoved"]
         fn player_removed(self: Pin<&mut MprisCore>, name: QString);
@@ -222,6 +230,18 @@ impl qobject::MprisCore {
         let (name, iface, method) = (name.to_string(), iface.to_string(), method.to_string());
         self.with_conn(format!("{method} on {name}"), move |conn| async move {
             Proxy::new(&conn, name, PATH, iface).await?.call(method.as_str(), &()).await
+        });
+    }
+
+    fn read_position(&self, name: &QString) {
+        let name = name.to_string();
+        let qt = self.qt_thread();
+        self.with_conn(format!("reading Position of {name}"), move |conn| async move {
+            let p = Proxy::new(&conn, name.clone(), PATH, "org.freedesktop.DBus.Properties").await?;
+            let value: OwnedValue = p.call("Get", &(IFACES[1], "Position")).await?;
+            let us = i64::try_from(value)?;
+            let _ = qt.queue(move |this| this.position_read(QString::from(&name), us));
+            Ok(())
         });
     }
 

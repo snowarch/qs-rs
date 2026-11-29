@@ -93,6 +93,11 @@ class Mock(dbus.service.Object):
     def Calls(self):
         return ";".join(calls)
 
+    @dbus.service.method("org.qsrs.Mock", in_signature="x")
+    def Drift(self, position):
+        """Moves the player with no Seeked signal, as a page seeking on its own does."""
+        player.ifaces[PL]["Position"] = dbus.Int64(position)
+
 
 DBusGMainLoop(set_as_default=True)
 bus = dbus.SessionBus()

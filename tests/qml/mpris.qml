@@ -4,7 +4,8 @@ import Quickshell.Io
 import Quickshell.Services.Mpris
 
 // Runs against tests/mpris/mock.py: player discovery, metadata, capabilities, the computed
-// position, play, setting volume and position, next track, and removal when the player quits.
+// position, play, setting volume and position, a position read back from a player that moved without saying so, next
+// track, and removal when the player quits.
 ShellRoot {
     id: root
     property var errors: []
@@ -25,6 +26,14 @@ ShellRoot {
         command: ["gdbus", "call", "--session", "-d", "org.qsrs.Mock", "-o", "/org/qsrs/Mock", "-m", "org.qsrs.Mock.Calls"]
         stdout: StdioCollector { onStreamFinished: calls.out = text }
     }
+
+    Process {
+        id: drift
+        property bool done: false
+        function to(us) { done = false; command = ["gdbus", "call", "--session", "-d", "org.qsrs.Mock", "-o", "/org/qsrs/Mock", "-m", "org.qsrs.Mock.Drift", String(us)]; running = true }
+        onExited: done = true
+    }
+    property int syncTick: 0
 
     Timer {
         interval: 50
@@ -68,6 +77,32 @@ ShellRoot {
                 if (p.volume !== 0.25) return
                 p.positionChanged()
                 root.check("seeked " + p.position.toFixed(2), p.position >= 50 && p.position < 50.5)
+                root.check("feature", Quickshell.hasVersion(0, 3, ["mpris-sync-position"]))
+                drift.to(120000000)
+                root.ticks = 0
+                root.step = 30
+                break
+            case 30:
+                if (!drift.done) return
+                p.syncPosition()
+                root.step = 31
+                break
+            case 31:
+                p.positionChanged()
+                if (Math.abs(p.position - 120) > 0.5) return
+                drift.to(0)
+                root.step = 32
+                break
+            case 32:
+                if (!drift.done) return
+                p.syncPosition()
+                root.syncTick = root.ticks
+                root.step = 33
+                break
+            case 33:
+                if (root.ticks < root.syncTick + 6) return
+                p.positionChanged()
+                root.check("a playing player answering 0 is not followed " + p.position.toFixed(2), p.position > 119)
                 p.next()
                 root.step = 4
                 break
