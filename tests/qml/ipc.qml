@@ -69,6 +69,9 @@ ShellRoot {
     Component.onCompleted: {
         check("local.feature", Quickshell.hasVersion(0, 3, ["ipc-call"]))
         check("local.missing", Ipc.call("nobody", "greet", []) === false)
+        // a function the target lacks, or the wrong argument count, is refused at once: the caller hands it on
+        check("local.nofunction", Ipc.call("test", "missing", []) === false)
+        check("local.argcount", Ipc.call("test", "greet", ["eve"]) === false)
         check("local.queued", Ipc.call("test", "greet", ["eve", "2", "true"]) === true && root.got === "")
         later.start()
     }
