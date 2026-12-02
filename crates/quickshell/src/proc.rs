@@ -4,7 +4,7 @@
 use cxx_qt_lib::{QHash, QHashPair_QString_QVariant, QMap, QMapPair_QString_QVariant, QString, QStringList, QVariant};
 
 type QVariantMap = QMap<QMapPair_QString_QVariant>;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -145,6 +145,7 @@ pub fn spawn(
     cmd.stderr(if want_err { Stdio::piped() } else { Stdio::null() });
     let mut child = cmd.spawn()?;
     let pid = child.id();
+    owned().lock().unwrap().insert(pid);
     let out = child.stdout.take().map(OwnedFd::from);
     let err = child.stderr.take().map(OwnedFd::from);
     let inp = child.stdin.take().map(OwnedFd::from);
@@ -327,6 +328,7 @@ fn run() {
         }
         for id in exited {
             let Some(mut c) = procs.remove(&id) else { continue };
+            owned().lock().unwrap().remove(&c.child.id());
             for (fd, wrap) in [(&c.out, Event::Stdout as fn(Vec<u8>) -> Event), (&c.err, Event::Stderr)] {
                 if let Some(fd) = fd {
                     drain(fd, &mut read_buf, wrap, &c.emit, false);
@@ -344,6 +346,17 @@ fn run() {
                 e(Event::Exited { code, crashed });
             }
         }
+    }
+}
+
+fn owned() -> &'static Mutex<HashSet<u32>> {
+    static OWNED: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
+    OWNED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub fn end_owned() {
+    for &pid in owned().lock().unwrap().iter() {
+        kill(pid, libc::SIGTERM);
     }
 }
 
