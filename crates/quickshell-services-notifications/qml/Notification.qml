@@ -71,7 +71,8 @@ NotificationBase {
         let img = d.image
         if (!img) {
             img = h["image-path"] ?? h["image_path"] ?? ""
-            if (img && !img.startsWith("file:")) img = Quickshell.iconPath(img)
+            if (img.startsWith("/")) img = "file://" + img
+            else if (img && !img.startsWith("file:")) img = Quickshell.iconPath(img)
         }
         image = img
         hints = h

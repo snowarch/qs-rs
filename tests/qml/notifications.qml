@@ -125,20 +125,22 @@ ShellRoot {
             case 7:
                 if (tracked.length !== 0) return
                 root.check("closed signal", root.closes.length === 1 && root.closes[0] === NotificationCloseReason.CloseRequested)
-                root.notify(0, "S3", "['go', 'Go']", "{}")
+                root.notify(0, "S3", "['go', 'Go']", "{'image-path': <'/srv/pic.png'>}")
                 root.step = 8
                 break
             case 8:
                 if (root.reply === null || tracked.length !== 1) return
                 root.id3 = root.idOf(root.reply)
+                root.check("image path url", tracked[0].image === "file:///srv/pic.png")
                 tracked[0].actions[0].invoke()
                 root.check("action dismisses", tracked.length === 0)
-                root.notify(0, "S4", "[]", "{}")
+                root.notify(0, "S4", "[]", "{'image-path': <'folder'>}")
                 root.step = 9
                 break
             case 9:
                 if (root.reply === null || tracked.length !== 1) return
                 root.id4 = root.idOf(root.reply)
+                root.check("image icon name", tracked[0].image === "image://icon/folder")
                 tracked[0].expire()
                 root.run(["sh", "-c", "sleep 0.3; test -e " + root.image1.slice(7) + " && echo kept || echo gone"])
                 root.step = 10
