@@ -17,6 +17,8 @@
 #include <QtQuick/QQuickWindow>
 #include "windowpool.h"
 #include <QtQml/QQmlListProperty>
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <QtGui/QOffscreenSurface>
 #include <QtGui/rhi/qrhi.h>
@@ -147,11 +149,11 @@ class PendingRegion: public QObject {
 	Q_PROPERTY(qint32 y MEMBER mY NOTIFY changed);
 	Q_PROPERTY(qint32 width MEMBER mWidth NOTIFY changed);
 	Q_PROPERTY(qint32 height MEMBER mHeight NOTIFY changed);
-	Q_PROPERTY(qint32 radius MEMBER mRadius NOTIFY changed);
-	Q_PROPERTY(qint32 topLeftRadius READ topLeftRadius WRITE setTopLeftRadius NOTIFY changed);
-	Q_PROPERTY(qint32 topRightRadius READ topRightRadius WRITE setTopRightRadius NOTIFY changed);
-	Q_PROPERTY(qint32 bottomLeftRadius READ bottomLeftRadius WRITE setBottomLeftRadius NOTIFY changed);
-	Q_PROPERTY(qint32 bottomRightRadius READ bottomRightRadius WRITE setBottomRightRadius NOTIFY changed);
+	Q_PROPERTY(qreal radius MEMBER mRadius NOTIFY changed);
+	Q_PROPERTY(qreal topLeftRadius READ topLeftRadius WRITE setTopLeftRadius NOTIFY changed);
+	Q_PROPERTY(qreal topRightRadius READ topRightRadius WRITE setTopRightRadius NOTIFY changed);
+	Q_PROPERTY(qreal bottomLeftRadius READ bottomLeftRadius WRITE setBottomLeftRadius NOTIFY changed);
+	Q_PROPERTY(qreal bottomRightRadius READ bottomRightRadius WRITE setBottomRightRadius NOTIFY changed);
 	Q_PROPERTY(QQmlListProperty<PendingRegion> regions READ regions);
 	Q_CLASSINFO("DefaultProperty", "regions");
 	QML_NAMED_ELEMENT(Region);
@@ -169,14 +171,14 @@ public:
 		emit this->changed();
 	}
 
-	qint32 topLeftRadius() const { return this->mTl >= 0 ? this->mTl : this->mRadius; }
-	qint32 topRightRadius() const { return this->mTr >= 0 ? this->mTr : this->mRadius; }
-	qint32 bottomLeftRadius() const { return this->mBl >= 0 ? this->mBl : this->mRadius; }
-	qint32 bottomRightRadius() const { return this->mBr >= 0 ? this->mBr : this->mRadius; }
-	void setTopLeftRadius(qint32 r) { this->mTl = r; emit this->changed(); }
-	void setTopRightRadius(qint32 r) { this->mTr = r; emit this->changed(); }
-	void setBottomLeftRadius(qint32 r) { this->mBl = r; emit this->changed(); }
-	void setBottomRightRadius(qint32 r) { this->mBr = r; emit this->changed(); }
+	qreal topLeftRadius() const { return this->mTl >= 0 ? this->mTl : this->mRadius; }
+	qreal topRightRadius() const { return this->mTr >= 0 ? this->mTr : this->mRadius; }
+	qreal bottomLeftRadius() const { return this->mBl >= 0 ? this->mBl : this->mRadius; }
+	qreal bottomRightRadius() const { return this->mBr >= 0 ? this->mBr : this->mRadius; }
+	void setTopLeftRadius(qreal r) { this->mTl = r; emit this->changed(); }
+	void setTopRightRadius(qreal r) { this->mTr = r; emit this->changed(); }
+	void setBottomLeftRadius(qreal r) { this->mBl = r; emit this->changed(); }
+	void setBottomRightRadius(qreal r) { this->mBr = r; emit this->changed(); }
 
 	QQmlListProperty<PendingRegion> regions() {
 		return QQmlListProperty<PendingRegion>(this, nullptr, &PendingRegion::regionsAppend, &PendingRegion::regionsCount, &PendingRegion::regionsAt, &PendingRegion::regionsClear);
@@ -184,45 +186,76 @@ public:
 
 	[[nodiscard]] bool empty() const { return this->mItem == nullptr && this->mWidth == 0 && this->mHeight == 0; }
 
+	/// Whether the pixel at (x, y) is in the region a build gives now (tests).
+	Q_INVOKABLE bool holds(int x, int y) const { return this->build().contains(QPoint(x, y)); }
+
 	// Virtual: FieldRegion (fieldregion.h) rasterises its own shape.
 	[[nodiscard]] virtual QRegion build() const {
-		auto type = this->mShape == RegionShape::Ellipse ? QRegion::Ellipse : QRegion::Rectangle;
 		QRegion region;
-		if (this->empty()) {
-		} else if (this->mItem != nullptr) {
-			auto origin = this->mItem->mapToScene(QPointF(0, 0));
-			auto extent = this->mItem->mapToScene(QPointF(this->mItem->width(), this->mItem->height()));
-			auto size = extent - origin;
-			region = QRegion(int(origin.x()), int(origin.y()), int(std::ceil(size.x())), int(std::ceil(size.y())), type);
-		} else {
-			region = QRegion(this->mX, this->mY, this->mWidth, this->mHeight, type);
-		}
-		if (this->mShape == RegionShape::Rect && !region.isEmpty()) {
-			auto tl = std::max(this->topLeftRadius(), 0), tr = std::max(this->topRightRadius(), 0);
-			auto bl = std::max(this->bottomLeftRadius(), 0), br = std::max(this->bottomRightRadius(), 0);
-			if (tl > 0 || tr > 0 || bl > 0 || br > 0) {
-				auto r = region.boundingRect();
-				auto x = r.x(), y = r.y(), w = r.width(), h = r.height();
-				auto topS = tl + tr > w ? double(w) / (tl + tr) : 1.0;
-				auto botS = bl + br > w ? double(w) / (bl + br) : 1.0;
-				auto leftS = tl + bl > h ? double(h) / (tl + bl) : 1.0;
-				auto rightS = tr + br > h ? double(h) / (tr + br) : 1.0;
-				tl = qint32(tl * std::min(topS, leftS));
-				tr = qint32(tr * std::min(topS, rightS));
-				bl = qint32(bl * std::min(botS, leftS));
-				br = qint32(br * std::min(botS, rightS));
-				auto cut = [&](int bx, int by, int r, int ex, int ey) {
-					auto box = QRegion(bx, by, r, r);
-					region -= box - (QRegion(ex, ey, r * 2, r * 2, QRegion::Ellipse) & box);
-				};
-				if (tl > 0) cut(x, y, tl, x, y);
-				if (tr > 0) cut(x + w - tr, y, tr, x + w - tr * 2, y);
-				if (bl > 0) cut(x, y + h - bl, bl, x, y + h - bl * 2);
-				if (br > 0) cut(x + w - br, y + h - br, br, x + w - br * 2, y + h - br * 2);
+		if (!this->empty()) {
+			QRectF box;
+			qreal sx = 1, sy = 1;
+			if (this->mItem != nullptr) {
+				auto origin = this->mItem->mapToScene(QPointF(0, 0));
+				auto extent = this->mItem->mapToScene(QPointF(this->mItem->width(), this->mItem->height()));
+				box = QRectF(origin, extent).normalized();
+				if (this->mItem->width() > 0) sx = box.width() / this->mItem->width();
+				if (this->mItem->height() > 0) sy = box.height() / this->mItem->height();
+			} else {
+				box = QRectF(this->mX, this->mY, this->mWidth, this->mHeight);
 			}
+			if (box.width() > 0 && box.height() > 0) region = held(box, this->corners(box, sx, sy));
 		}
 		for (auto* child: this->mRegions) region = child->applyTo(region);
 		return region;
+	}
+
+	[[nodiscard]] static QRegion held(const QRectF& box, const std::array<qreal, 8>& r) {
+		const auto edge = [](qreal v) { return int(std::ceil(v - 0.5)); };
+		const int top = edge(box.top()), bottom = edge(box.bottom());
+		if (std::all_of(r.begin(), r.end(), [](qreal v) { return v <= 0; }))
+			return QRegion(edge(box.left()), top, edge(box.right()) - edge(box.left()), bottom - top);
+		const auto inset = [](qreal rx, qreal ry, qreal dy) -> qreal {
+			if (rx <= 0 || ry <= 0 || dy <= 0) return 0;
+			const qreal t = 1 - (dy / ry) * (dy / ry);
+			return t <= 0 ? rx : rx - rx * std::sqrt(t);
+		};
+		QList<QRect> rects;
+		int left = 0, right = 0, from = top;
+		const auto flush = [&](int to) {
+			if (to > from && right > left) rects.append(QRect(left, from, right - left, to - from));
+		};
+		for (int y = top; y < bottom; ++y) {
+			const qreal py = y + 0.5;
+			const qreal lead = std::max(inset(r[0], r[1], box.top() + r[1] - py), inset(r[6], r[7], py - box.bottom() + r[7]));
+			const qreal trail = std::max(inset(r[2], r[3], box.top() + r[3] - py), inset(r[4], r[5], py - box.bottom() + r[5]));
+			const int l = edge(box.left() + lead), h = edge(box.right() - trail);
+			if (y == top || l != left || h != right) {
+				flush(y);
+				left = l;
+				right = h;
+				from = y;
+			}
+		}
+		flush(bottom);
+		QRegion region;
+		if (!rects.isEmpty()) region.setRects(rects.constData(), int(rects.size()));
+		return region;
+	}
+
+	[[nodiscard]] std::array<qreal, 8> corners(const QRectF& box, qreal sx, qreal sy) const {
+		if (this->mShape == RegionShape::Ellipse) {
+			const qreal a = box.width() / 2, b = box.height() / 2;
+			return {a, b, a, b, a, b, a, b};
+		}
+		const qreal tl = std::max<qreal>(this->topLeftRadius(), 0), tr = std::max<qreal>(this->topRightRadius(), 0);
+		const qreal br = std::max<qreal>(this->bottomRightRadius(), 0), bl = std::max<qreal>(this->bottomLeftRadius(), 0);
+		const qreal w = box.width() / sx, h = box.height() / sy;
+		const auto fit = [](qreal side, qreal a, qreal b) { return a + b > side ? side / (a + b) : 1.0; };
+		const qreal top = fit(w, tl, tr), bottom = fit(w, bl, br), left = fit(h, tl, bl), right = fit(h, tr, br);
+		const qreal k0 = tl * std::min(top, left), k1 = tr * std::min(top, right);
+		const qreal k2 = br * std::min(bottom, right), k3 = bl * std::min(bottom, left);
+		return {k0 * sx, k0 * sy, k1 * sx, k1 * sy, k2 * sx, k2 * sy, k3 * sx, k3 * sy};
 	}
 
 	[[nodiscard]] QRegion applyTo(const QRegion& region) const {
@@ -284,8 +317,9 @@ private:
 	RegionShape::Enum mShape = RegionShape::Rect;
 	Intersection::Enum mIntersection = Intersection::Combine;
 	QQuickItem* mItem = nullptr;
-	qint32 mX = 0, mY = 0, mWidth = 0, mHeight = 0, mRadius = 0;
-	qint32 mTl = -1, mTr = -1, mBl = -1, mBr = -1;
+	qint32 mX = 0, mY = 0, mWidth = 0, mHeight = 0;
+	qreal mRadius = 0;
+	qreal mTl = -1, mTr = -1, mBl = -1, mBr = -1;
 	QList<PendingRegion*> mRegions;
 	QList<QMetaObject::Connection> conns;
 };

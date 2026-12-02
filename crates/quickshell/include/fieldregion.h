@@ -56,9 +56,6 @@ public:
 		return {{"rects", this->sRects}, {"rows", this->sRows}, {"evaluations", this->sEvals}, {"micros", this->sMicros}};
 	}
 
-	/// Whether the pixel at (x, y) is in the region a build gives now (tests).
-	Q_INVOKABLE bool holds(int x, int y) const { return this->build().contains(QPoint(x, y)); }
-
 	/// One row of that region, '1' held and '0' free (tests).
 	Q_INVOKABLE QString row(int y) const {
 		QRegion region = this->build();
