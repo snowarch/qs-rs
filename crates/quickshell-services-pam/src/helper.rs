@@ -176,7 +176,10 @@ fn authenticate(config_dir: &str, config: &str, user: &str) -> ExitCode {
     };
     let conv = PamConv { conv: conversation, appdata_ptr: std::ptr::null_mut() };
     let mut handle: *mut c_void = std::ptr::null_mut();
-    let r = unsafe { pam_start_confdir(service.as_ptr(), user.as_ptr(), &conv, dir.as_ptr(), &mut handle) };
+    // NULL selects the distribution's native PAM service lookup, exactly as
+    // pam_start does. Passing /etc/pam.d explicitly suppresses vendor lookup.
+    let confdir = if config_dir == "/etc/pam.d" { std::ptr::null() } else { dir.as_ptr() };
+    let r = unsafe { pam_start_confdir(service.as_ptr(), user.as_ptr(), &conv, confdir, &mut handle) };
     if r != PAM_SUCCESS {
         eprintln!("pam: unable to start conversation: {}", strerror(handle, r));
         return ExitCode::StartFailed;

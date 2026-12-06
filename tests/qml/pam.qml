@@ -78,6 +78,13 @@ ShellRoot {
                 results = []
                 pam.config = "missing"
                 check("missing config does not start", !pam.start() && !pam.active)
+                pam.configDirectory = "/etc/pam.d"
+                // Even if no administrator file exists, libpam owns system
+                // service resolution. Abort without submitting credentials.
+                pam.config = "qs-rs-native-policy-lookup-test"
+                check("native policy lookup starts without an /etc file", pam.start() && pam.active)
+                pam.abort()
+                check("native lookup aborts", !pam.active)
                 writer.running = true
             },
             () => {

@@ -299,12 +299,18 @@ impl qobject::PamContextBase {
         }
         let dir = self.config_path.to_string();
         let config = self.config.to_string();
-        if !Path::new(&dir).is_dir() {
-            return self.fail_start(format!("specified config directory {dir:?} is not a directory."));
-        }
-        let file = Path::new(&dir).join(&config);
-        if !file.is_file() {
-            return self.fail_start(format!("specified config file {:?} is not a file.", file.display()));
+        // The default is a system service, not a custom directory override.
+        // Linux-PAM resolves administrator and vendor policies (including a
+        // distro-specific vendordir). Only explicit custom stacks are checked
+        // here; a missing custom stack must never fall back to a system policy.
+        if dir != "/etc/pam.d" {
+            if !Path::new(&dir).is_dir() {
+                return self.fail_start(format!("specified config directory {dir:?} is not a directory."));
+            }
+            let file = Path::new(&dir).join(&config);
+            if !file.is_file() {
+                return self.fail_start(format!("specified config file {:?} is not a file.", file.display()));
+            }
         }
         let user = match resolve_user(&self.user.to_string()) {
             Ok(u) => u,
