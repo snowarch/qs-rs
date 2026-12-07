@@ -13,7 +13,7 @@
 use crate::castffi::ffi as castffi;
 use crate::windowcast::{Format, Frames, Planes, Target, KEY_SHIFT};
 use qs_wayland::wayland_client::globals::{registry_queue_init, GlobalListContents};
-use qs_wayland::wayland_client::protocol::{wl_buffer::WlBuffer, wl_registry};
+use qs_wayland::wayland_client::protocol::{wl_buffer::WlBuffer, wl_callback::{self, WlCallback}, wl_registry};
 use qs_wayland::wayland_client::{event_created_child, Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use qs_wayland::wayland_protocols::ext::foreign_toplevel_list::v1::client::{
     ext_foreign_toplevel_handle_v1::{self as handle_v1, ExtForeignToplevelHandleV1 as Handle},
@@ -216,6 +216,7 @@ struct Inner {
     shown_once: bool,
     seq: u64,
     failures: u8,
+    retry_pending: bool,
 }
 
 pub(crate) struct Session {
@@ -289,12 +290,15 @@ impl Session {
         let mut inner = self.inner.lock().unwrap();
         if live {
             self.start(&mut inner);
-        } else if inner.shown_once
-            && let Some(f) = inner.frame.take() {
-                // A paused view keeps its last picture and costs the compositor nothing more.
+        } else if inner.shown_once {
+            // A paused view keeps its last picture and costs the compositor nothing more.
+            // Also cancel an outstanding retry, not just a frame already in flight.
+            inner.wanted = false;
+            if let Some(f) = inner.frame.take() {
                 f.frame.destroy();
                 self.written_off(&mut inner, f.key);
             }
+        }
     }
 
     /// One more frame (a paused view's refresh).
@@ -357,6 +361,10 @@ impl Session {
     /// Asks for the next frame unless one is in flight; remembers the ask when it cannot yet.
     fn start(self: &Arc<Self>, inner: &mut Inner) {
         if self.dead.load(Ordering::Acquire) || inner.frame.is_some() {
+            return;
+        }
+        if inner.retry_pending {
+            inner.wanted = true;
             return;
         }
         let (Some(session), Some(c), Some(g)) = (inner.session.clone(), inner.current.clone(), globals()) else {
@@ -503,18 +511,26 @@ impl Session {
         let mut inner = self.inner.lock().unwrap();
         let Some(f) = inner.frame.take_if(|f| f.key == key) else { return };
         f.frame.destroy();
+        // During an animated resize the compositor can publish several new
+        // constraint batches before answering the frame sent for the old one.
+        // That obsolete frame must not spend the retry for the current batch.
+        let obsolete = inner.buffers.iter().any(|b| b.key == key && b.retired);
         self.written_off(&mut inner, key);
         match reason {
             // The session's stopped event ends it.
             WEnum::Value(frame_v1::FailureReason::Stopped) => {}
-            // Buffers out of date: new ones, once; a compositor that keeps refusing ends it.
+            WEnum::Value(frame_v1::FailureReason::BufferConstraints) if obsolete => {
+                self.start(&mut inner);
+            }
+            // A buffer matching the latest known constraints failed. Rebuild
+            // once per unchanged batch; repeated genuine failures still end.
             WEnum::Value(frame_v1::FailureReason::BufferConstraints) if inner.failures == 0 => {
                 inner.failures += 1;
                 self.retire(&mut inner);
                 self.start(&mut inner);
             }
             _ => {
-                quickshell::qs_log!(warn, LOG, "Ending window capture after a failed frame.");
+                quickshell::qs_log!(warn, LOG, "Ending window capture after a failed frame: {:?}.", reason);
                 drop(inner);
                 self.end();
             }
@@ -544,6 +560,16 @@ fn importable(fourcc: u32) -> Vec<u64> {
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<WlCallback, Weak<Session>> for State {
+    fn event(_: &mut Self, _: &WlCallback, event: wl_callback::Event, owner: &Weak<Session>, _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_callback::Event::Done { .. } = event
+            && let Some(s) = owner.upgrade().filter(|s| !s.dead.load(Ordering::Acquire)) {
+            let mut inner = s.inner.lock().unwrap();
+            inner.retry_pending = false;
+            if inner.wanted { s.start(&mut inner); }
+        }
+    }
 }
 impl Dispatch<Manager, ()> for State {
     fn event(_: &mut Self, _: &Manager, _: manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
