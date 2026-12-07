@@ -10,6 +10,8 @@ cxx-qt.workspace = true
 cxx-qt-lib.workspace = true
 libc = "0.2"
 qs_dbus = { path = "../qs-dbus" }
+qs_wayland = { path = "../qs-wayland" }
+serde_json = "1"
 quickshell = { path = "../quickshell" }
 quickshell_io = { path = "../quickshell-io" }
 quickshell_wayland = { path = "../quickshell-wayland" }

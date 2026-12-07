@@ -453,7 +453,7 @@ pub fn errors(cli: &Cli, follow: bool, static_check: bool) -> i32 {
 /// instance runs elsewhere.
 pub fn frames(cli: &Cli, action: &str, arg: &str) -> i32 {
     let Ok((info, _)) = select_instance(cli, false, true) else { return 255 };
-    let arg = if action == "start" && !arg.is_empty() && arg != "-" {
+    let arg = if matches!(action, "start" | "start-presentation") && !arg.is_empty() && arg != "-" {
         std::path::absolute(arg).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| arg.to_string())
     } else {
         arg.to_string()

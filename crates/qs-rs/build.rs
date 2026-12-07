@@ -1,5 +1,11 @@
 fn main() {
-    cxx_qt_build::CxxQtBuilder::new().qt_module("Widgets").qt_module("Quick").files(["src/host.rs"]).build();
+    let qmake = std::env::var("QMAKE").unwrap_or_else(|_| "qmake6".into());
+    let query = |key| String::from_utf8(std::process::Command::new(&qmake).args(["-query", key]).output().expect("qmake").stdout).expect("qmake output").trim().to_owned();
+    let gui_private = std::path::PathBuf::from(query("QT_INSTALL_HEADERS")).join("QtGui").join(query("QT_VERSION"));
+    let builder = cxx_qt_build::CxxQtBuilder::new().qt_module("Widgets").qt_module("Quick");
+    // The same versioned Qt private headers as quickshell's window integration.
+    let builder = unsafe { builder.cc_builder(move |cc| { cc.include(gui_private.join("QtGui")); cc.include(&gui_private); }) };
+    builder.files(["src/host.rs"]).build();
     // The system jemalloc as the allocator for the whole process (Qt, Mesa and Rust), like
     // upstream: glibc's per-thread arenas keep what the QML engine frees (~100 MB on inir).
     // The binary's own libs come first on the link line, so it lands in DT_NEEDED ahead of libc

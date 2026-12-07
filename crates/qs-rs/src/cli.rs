@@ -524,6 +524,7 @@ fn help(level: Level) -> String {
              The instance's frame meter: per window, frame cost and its stages (polish, sync,\n  \
              render, swap), refreshes missed and animation steps per frame.\n\n  \
              start [FILE]            Turn it on (FILE gets one line per frame and window).\n  \
+             start-presentation FILE Add Wayland next-commit feedback in FILE.presentation.jsonl, if supported.\n  \
              stats                   Print what it measured so far, as json (the default).\n  \
              reset                   Start counting again.\n  \
              stop                    Print the stats and turn it off.\n\n\

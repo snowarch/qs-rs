@@ -1044,6 +1044,7 @@ dependencies = [
  "cxx-qt-lib",
  "libc",
  "qs_dbus",
+ "qs_wayland",
  "quickshell",
  "quickshell_bluetooth",
  "quickshell_dbusmenu",
@@ -1059,6 +1060,7 @@ dependencies = [
  "quickshell_services_upower",
  "quickshell_wayland",
  "quickshell_widgets",
+ "serde_json",
 ]
 
 [[package]]

@@ -16,6 +16,7 @@
 #include <QtCore/QTimer>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QScreen>
+#include <qpa/qplatformnativeinterface.h>
 #include <QtQml/QQmlContext>
 #include <QtQuick/QQuickWindow>
 #include <algorithm>
@@ -25,6 +26,9 @@
 
 namespace qsrs {
 namespace fc = frameclock;
+bool presentation_start() noexcept;
+void presentation_request(std::size_t surface, rust::Str window, std::int64_t request_ns) noexcept;
+rust::String presentation_drain(bool stop) noexcept;
 
 // The fastest screen's refresh period, which the driver steps at. Tests have no real screen:
 // QSRS_ANIMATION_HZ stands in for one.
@@ -81,9 +85,12 @@ public:
 	}
 
 	QString command(const QString& action, const QString& arg) {
-		if (action == "start") {
-			this->start(arg);
-			return QString("frame meter on%1").arg(this->log ? ", writing " + this->log->fileName() : QString());
+		if (action == "start" || action == "start-presentation") {
+			if (qEnvironmentVariableIsSet("QSRS_PER_WINDOW_GL")) return "frame meter requires the basic shared render loop";
+			if (action == "start-presentation" && (arg.isEmpty() || arg == "-")) return "start-presentation requires a log path";
+			this->start(arg, action == "start-presentation");
+			return QString("frame meter on%1%2").arg(this->log ? ", writing " + this->log->fileName() : QString(),
+				action == "start-presentation" ? (this->presentLog ? "; presentation feedback enabled" : "; presentation feedback unavailable") : "");
 		}
 		if (action == "stop") {
 			auto out = this->stats();
@@ -95,17 +102,26 @@ public:
 			this->reset();
 			return "reset";
 		}
-		return "unknown action (start [FILE], stop, stats, reset)";
+		return "unknown action (start [FILE], start-presentation FILE, stop, stats, reset)";
 	}
 
-	void start(const QString& path) {
+	void start(const QString& path, bool presentation = false) {
 		this->stop();
+		if (qEnvironmentVariableIsSet("QSRS_PER_WINDOW_GL")) return;
 		if (!path.isEmpty() && path != "-") {
 			this->log = new QFile(path, this);
 			if (!this->log->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
 				qWarning().noquote() << "frame meter: cannot write" << path;
 				delete this->log;
 				this->log = nullptr;
+			}
+		}
+		if (presentation && this->log && presentation_start()) {
+			this->presentLog = new QFile(path + ".presentation.jsonl", this);
+			if (!this->presentLog->open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+				presentation_drain(true);
+				delete this->presentLog;
+				this->presentLog = nullptr;
 			}
 		}
 		this->on = true;
@@ -117,10 +133,16 @@ public:
 	void stop() {
 		if (!this->on) return;
 		this->on = false;
+		if (this->presentLog) {
+			this->flushPresentation(true);
+			delete this->presentLog;
+			this->presentLog = nullptr;
+		}
 		qApp->removeEventFilter(this);
 		for (auto& w: this->wins)
 			for (auto& c: w.conns) QObject::disconnect(c);
 		this->wins.clear();
+		this->closed.clear();
 		this->flush.stop();
 		if (this->log) {
 			this->log->close();
@@ -133,6 +155,7 @@ public:
 		this->since = fc::now_ns();
 		this->ticks = 0;
 		this->tickNs = 0;
+		this->closed.clear();
 		for (auto& w: this->wins) w.stats = {};
 	}
 
@@ -161,14 +184,24 @@ private:
 		QList<QMetaObject::Connection> conns;
 		qint64 start = 0, animated = 0, synced = 0, rendered = 0, lastSwap = 0, requestAt = 0;
 		qint64 ticks = 0, tickNs = 0;
+		qint64 period = 0;
 		Stats stats;
 		QString name, who;
 	};
+	struct ClosedWin { QString name; qint64 period; Stats stats; };
+
+	void flushPresentation(bool stop = false) {
+		if (!this->presentLog) return;
+		const auto out = presentation_drain(stop);
+		this->presentLog->write(out.data(), out.size());
+		this->presentLog->flush();
+	}
 
 	FrameMeter(): QObject(qApp) {
 		this->flush.setInterval(200);
 		QObject::connect(&this->flush, &QTimer::timeout, this, [this] {
 			if (this->log) this->log->flush();
+			this->flushPresentation();
 		});
 		if (auto path = qEnvironmentVariable("QSRS_FRAME_LOG"); !path.isEmpty()) this->start(path == "1" ? "-" : path);
 	}
@@ -200,8 +233,25 @@ private:
 		}, Qt::DirectConnection);
 		w.conns << QObject::connect(qw, &QQuickWindow::afterSynchronizing, this, at(&Win::synced), Qt::DirectConnection);
 		w.conns << QObject::connect(qw, &QQuickWindow::afterRendering, this, at(&Win::rendered), Qt::DirectConnection);
+		w.conns << QObject::connect(qw, &QQuickWindow::afterRendering, this, [this, qw] {
+			if (!this->presentLog || QThread::currentThread() != qApp->thread()) return;
+			auto* native = QGuiApplication::platformNativeInterface();
+			if (!native || !QGuiApplication::platformName().startsWith("wayland")) return;
+			auto* surface = native->nativeResourceForWindow("surface", qw);
+			if (!surface) return;
+			const auto name = nameOf(qw).toUtf8();
+			presentation_request(reinterpret_cast<std::size_t>(surface), rust::Str(name.constData(), name.size()), fc::now_ns());
+		}, Qt::DirectConnection);
 		w.conns << QObject::connect(qw, &QQuickWindow::frameSwapped, this, [this, qw] { this->swapped(qw); }, Qt::DirectConnection);
-		w.conns << QObject::connect(qw, &QObject::destroyed, this, [this, qw] { this->wins.remove(qw); });
+		w.conns << QObject::connect(qw, &QObject::destroyed, this, [this, qw] {
+			auto it = this->wins.find(qw);
+			if (it == this->wins.end()) return;
+			if (it->stats.frames) {
+				if (this->closed.size() >= 256) this->closed.removeFirst();
+				this->closed.append({it->name, it->period, std::move(it->stats)});
+			}
+			this->wins.erase(it);
+		});
 		return w;
 	}
 
@@ -215,6 +265,7 @@ private:
 			return;
 		}
 		auto period = window_period_ns(qw);
+		w.period = period;
 		auto delta = w.lastSwap ? now - w.lastSwap : 0;
 		// Asked for this frame by the time the last one was out (the next step or a post-frame
 		// update): every refresh the interval spans past the first went by without a frame.
@@ -263,16 +314,15 @@ private:
 	QString stats() const {
 		auto seconds = (fc::now_ns() - this->since) / 1e9;
 		QJsonArray list;
-		for (auto it = this->wins.begin(); it != this->wins.end(); ++it) {
-			const auto& s = it.value().stats;
-			if (!s.frames) continue;
+		auto append = [&list](const QString& name, qint64 period, const Stats& s, bool closed) {
+			if (!s.frames || period <= 0) return;
 			auto sorted = s.costs;
 			std::sort(sorted.begin(), sorted.end());
 			auto pct = [&](double p) { return sorted.empty() ? 0.0 : double(sorted[std::min(sorted.size() - 1, size_t(p * sorted.size()))]); };
 			auto mean = [&](qint64 ns) { return std::round(ns / 1e3 / s.frames) / 1e3; };
-			auto period = window_period_ns(it.key());
 			list.append(QJsonObject {
-				{"win", it.value().name},
+				{"win", name},
+				{"closed", closed},
 				{"hz", std::round(1e11 / period) / 100},
 				{"frames", s.frames},
 				{"missed", s.missed},
@@ -290,7 +340,10 @@ private:
 				{"swap", mean(s.swapNs)},
 				{"ticks_per_frame", std::round(s.ticks * 100.0 / s.frames) / 100},
 			});
-		}
+		};
+		for (auto it = this->wins.begin(); it != this->wins.end(); ++it)
+			append(it.value().name, it.value().period, it.value().stats, false);
+		for (const auto& w: this->closed) append(w.name, w.period, w.stats, true);
 		QJsonObject out {
 			{"seconds", std::round(seconds * 100) / 100},
 			{"ticks", this->ticks},
@@ -303,8 +356,10 @@ private:
 
 	bool on = false;
 	QFile* log = nullptr;
+	QFile* presentLog = nullptr;
 	QTimer flush;
 	QHash<QQuickWindow*, Win> wins;
+	QList<ClosedWin> closed;
 	qint64 since = 0, ticks = 0, tickNs = 0;
 };
 

@@ -38,8 +38,15 @@ pub mod ffi {
     extern "Rust" {
         fn rescan_vfs() -> String;
         fn prune_cache();
+        fn presentation_start() -> bool;
+        fn presentation_request(surface: usize, window: &str, request_ns: i64);
+        fn presentation_drain(stop: bool) -> String;
     }
 }
+
+fn presentation_start() -> bool { crate::presentation::start() }
+fn presentation_request(surface: usize, window: &str, request_ns: i64) { crate::presentation::request(surface, window, request_ns); }
+fn presentation_drain(stop: bool) -> String { crate::presentation::drain(stop) }
 
 fn prune_cache() {
     crate::cachesync::spawn_prune();

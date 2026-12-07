@@ -20,6 +20,7 @@ mod command;
 mod errors;
 mod host;
 mod launch;
+mod presentation;
 mod scan;
 mod watchfiles;
 
