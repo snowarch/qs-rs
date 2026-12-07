@@ -31,7 +31,9 @@ QtObject {
             t._appId = appId
             t._title = title
             t._parent = root._byKey[parent] ?? null
-            t._screens = Quickshell.screens.filter(s => screens.includes(s.name))
+            const nextScreens = Quickshell.screens.filter(s => screens.includes(s.name))
+            if (nextScreens.length !== t._screens.length || nextScreens.some((s, i) => s !== t._screens[i]))
+                t._screens = nextScreens
             t._qsSetState(maximized, minimized, fullscreen)
             t._activated = activated
             if (activated) root._active = t
