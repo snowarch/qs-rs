@@ -25,6 +25,7 @@ ShellRoot {
 
     // Props of a node as seen by another client: [volumes (cubic root), mute].
     property var dumped: null
+    property string dumpedState: ""
     Process {
         id: dump
         property int node: -1
@@ -32,7 +33,9 @@ ShellRoot {
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
-                    const props = JSON.parse(text)[0].info.params.Props.find(p => p.channelVolumes !== undefined)
+                    const info = JSON.parse(text)[0].info
+                    root.dumpedState = info.state
+                    const props = info.params.Props.find(p => p.channelVolumes !== undefined)
                     root.dumped = [props.channelVolumes.map(v => Math.cbrt(v)), props.mute]
                 } catch (e) {
                     root.dumped = ["error", String(e)]
@@ -63,6 +66,7 @@ ShellRoot {
                 root.check("sink isSink", root.sink.isSink && !root.sink.isStream)
                 root.check("source not sink", !root.source.isSink && root.source.type === PwNodeType.AudioSource)
                 root.check("properties", root.sink.properties["media.class"] === "Audio/Sink")
+                root.check("initial node state", ["creating", "suspended", "idle", "running"].includes(root.sink.state))
                 root.check("channels", String(root.sink.audio.channels) === "3,4")
                 root.check("initial volume", root.near(root.sink.audio.volume, 1))
                 root.check("not muted", root.sink.audio.muted === false)
@@ -84,6 +88,7 @@ ShellRoot {
                 root.check("pw-dump volume " + JSON.stringify(root.dumped),
                            root.near(root.dumped[0][0], 0.5) && root.near(root.dumped[0][1], 0.5))
                 if (root.dumped[1] !== true) { root.dumped = null; dump.running = true; return }
+                root.check("native state agrees with pw-dump", root.sink.state === root.dumpedState)
                 root.sink.audio.volumes = [0.2, 0.4]
                 root.step = 3
                 break

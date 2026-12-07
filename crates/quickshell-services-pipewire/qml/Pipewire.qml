@@ -102,6 +102,10 @@ QtObject {
             for (const k in root._groups) root._relinkGroup(k)
             root._schedule()
         }
+        function onNodeStateChanged(id, state) {
+            const n = root._nodes[id]
+            if (n && n.state !== state) n.state = state
+        }
         function onNodeAudioChanged(id, volumes, channels, muted) {
             const n = root._nodes[id]
             if (!n) return

@@ -16,6 +16,7 @@ use std::rc::Rc;
 #[derive(Debug, Clone)]
 pub enum Update {
     Node { id: u32, props: Vec<(String, String)> },
+    NodeState { id: u32, state: &'static str },
     NodeAudio { id: u32, volumes: Vec<f32>, channels: Vec<u32>, muted: bool },
     NodeRemoved(u32),
     Link { id: u32, output_node: u32, input_node: u32, state: i32 },
@@ -147,6 +148,17 @@ pub fn run(emit: impl Fn(Update) + 'static, commands: pw::channel::Receiver<Comm
                     let listener = node
                         .add_listener_local()
                         .info(move |info| {
+                            if info.change_mask().contains(pw::node::NodeChangeMask::STATE) {
+                                use pw::node::NodeState;
+                                let state = match info.state() {
+                                    NodeState::Error(_) => "error",
+                                    NodeState::Creating => "creating",
+                                    NodeState::Suspended => "suspended",
+                                    NodeState::Idle => "idle",
+                                    NodeState::Running => "running",
+                                };
+                                em2(Update::NodeState { id, state });
+                            }
                             // Later info events carry an empty dict unless the props changed.
                             if !info.change_mask().contains(pw::node::NodeChangeMask::PROPS) {
                                 return;

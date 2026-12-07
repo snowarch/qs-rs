@@ -40,6 +40,9 @@ pub mod qobject {
         #[cxx_name = "nodeChanged"]
         fn node_changed(self: Pin<&mut PwCore>, id: i32, properties: QHash_QString_QVariant);
         #[qsignal]
+        #[cxx_name = "nodeStateChanged"]
+        fn node_state_changed(self: Pin<&mut PwCore>, id: i32, state: QString);
+        #[qsignal]
         #[cxx_name = "nodeAudioChanged"]
         fn node_audio_changed(self: Pin<&mut PwCore>, id: i32, volumes: QList_f64, channels: QList_i32, muted: bool);
         #[qsignal]
@@ -100,6 +103,7 @@ fn deliver(mut this: Pin<&mut qobject::PwCore>, update: Update) {
             }
             this.node_changed(id as i32, hash);
         }
+        Update::NodeState { id, state } => this.node_state_changed(id as i32, QString::from(state)),
         Update::NodeAudio { id, volumes, channels, muted } => {
             let mut vols = QList::<f64>::default();
             for v in volumes {
