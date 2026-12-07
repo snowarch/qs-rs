@@ -7,6 +7,7 @@ fn qmake(var: &str) -> String {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=include/contourregion.h");
     // QRhi headers live in QtGui's versioned (semi-public) include dir, QQuickWindowPrivate
     // (updatesEnabled) in QtQuick's, which pulls in the other modules' private headers.
     let headers = std::path::PathBuf::from(qmake("QT_INSTALL_HEADERS"));

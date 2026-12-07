@@ -16,6 +16,7 @@
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
 #include "windowpool.h"
+#include "contourregion.h"
 #include <QtQml/QQmlListProperty>
 #include <algorithm>
 #include <array>
@@ -189,6 +190,15 @@ public:
 	/// Whether the pixel at (x, y) is in the region a build gives now (tests).
 	Q_INVOKABLE bool holds(int x, int y) const { return this->build().contains(QPoint(x, y)); }
 
+	// Update the complete native contour atomically, rather than publishing a
+	// changed signal for each rectangle/property of an animated QML region.
+	Q_INVOKABLE void setOutsideContour(const QList<QPointF>& points, const QRectF& box, QSize clip) {
+		auto next = qsContour::outside(points, box, clip);
+		if (next == this->mContour) return;
+		this->mContour = std::move(next);
+		emit this->changed();
+	}
+
 	// Virtual: FieldRegion (fieldregion.h) rasterises its own shape.
 	[[nodiscard]] virtual QRegion build() const {
 		QRegion region;
@@ -206,6 +216,7 @@ public:
 			}
 			if (box.width() > 0 && box.height() > 0) region = held(box, this->corners(box, sx, sy));
 		}
+		region |= this->mContour;
 		for (auto* child: this->mRegions) region = child->applyTo(region);
 		return region;
 	}
@@ -280,6 +291,7 @@ signals:
 	void itemChanged();
 
 private:
+	QRegion mContour;
 	// Geometry, scale and rotation of the item and every ancestor affect mapToScene(): a card that pops
 	// in from scale 0.9 otherwise keeps a mask 10 % smaller than itself once it is whole.
 	void watch() {
