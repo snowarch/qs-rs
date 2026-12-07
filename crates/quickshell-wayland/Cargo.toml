@@ -15,6 +15,7 @@ quickshell = { path = "../quickshell" }
 qs_wayland = { path = "../qs-wayland" }
 qs_dbus = { path = "../qs-dbus" }
 pipewire = "0.10"
+serde_json = "1"
 
 [build-dependencies]
 cc = "1"

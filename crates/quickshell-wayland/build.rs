@@ -87,7 +87,7 @@ fn main() {
         .cpp_file("include/windowview.h")
         .cpp_file("include/screencopy.h")
         .cpp_file("include/windowcast.h")
-        .files(["src/idle.rs", "src/toplevel.rs", "src/screencopy.rs", "src/windowcast.rs", "src/castffi.rs"])
+        .files(["src/idle.rs", "src/toplevel.rs", "src/screencopy.rs", "src/windowcast.rs", "src/castffi.rs", "src/workspace.rs"])
         .build()
         .export();
     // the scanner's code is C: as C++ its hidden visibility lands on a redeclaration and warns. After the C++ lib,

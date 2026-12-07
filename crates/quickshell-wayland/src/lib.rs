@@ -8,6 +8,7 @@ pub mod toplevel;
 pub mod castffi;
 pub mod imagecopy;
 pub mod windowcast;
+pub mod workspace;
 
 #[cfg(test)]
 mod link_init {

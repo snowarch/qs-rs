@@ -1286,6 +1286,7 @@ dependencies = [
  "qs_dbus",
  "qs_wayland",
  "quickshell",
+ "serde_json",
 ]
 
 [[package]]
