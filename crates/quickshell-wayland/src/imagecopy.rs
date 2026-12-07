@@ -216,7 +216,9 @@ struct Inner {
     shown_once: bool,
     seq: u64,
     failures: u8,
-    retry_pending: bool,
+    // Some(true): the failed frame used the current constraints.
+    // Some(false): newer constraints have already superseded it.
+    retry_pending: Option<bool>,
 }
 
 pub(crate) struct Session {
@@ -363,7 +365,7 @@ impl Session {
         if self.dead.load(Ordering::Acquire) || inner.frame.is_some() {
             return;
         }
-        if inner.retry_pending {
+        if inner.retry_pending.is_some() {
             inner.wanted = true;
             return;
         }
@@ -470,6 +472,7 @@ impl Session {
         let (w, h) = (next.width, next.height);
         inner.current = Some(next);
         inner.failures = 0;
+        if inner.retry_pending.is_some() { inner.retry_pending = Some(false); }
         if resized {
             self.frames.resized(self.id, w, h);
         }
@@ -519,15 +522,25 @@ impl Session {
         match reason {
             // The session's stopped event ends it.
             WEnum::Value(frame_v1::FailureReason::Stopped) => {}
-            WEnum::Value(frame_v1::FailureReason::BufferConstraints) if obsolete => {
-                self.start(&mut inner);
-            }
-            // A buffer matching the latest known constraints failed. Rebuild
-            // once per unchanged batch; repeated genuine failures still end.
-            WEnum::Value(frame_v1::FailureReason::BufferConstraints) if inner.failures == 0 => {
-                inner.failures += 1;
-                self.retire(&mut inner);
-                self.start(&mut inner);
+            WEnum::Value(frame_v1::FailureReason::BufferConstraints) => {
+                // Constraint updates can precede or follow failed. The sync
+                // consumes that batch before allocating for another frame.
+                inner.retry_pending = Some(!obsolete);
+                inner.wanted = true;
+                let owner = Arc::downgrade(self);
+                // One retry per animation interval, not a round-trip loop
+                // allocating hundreds of buffers while the window resizes.
+                // Reuse the existing async reactor; no new worker or idle timer.
+                qs_dbus::rt::spawn(async move {
+                    async_io::Timer::after(std::time::Duration::from_millis(16)).await;
+                    let Some(s) = owner.upgrade().filter(|s| !s.dead.load(Ordering::Acquire)) else { return };
+                    let inner = s.inner.lock().unwrap();
+                    if inner.retry_pending.is_none() { return; }
+                    if let Some(g) = globals() {
+                        g.conn.display().sync(&g.qh, Arc::downgrade(&s));
+                        let _ = g.conn.flush();
+                    }
+                });
             }
             _ => {
                 quickshell::qs_log!(warn, LOG, "Ending window capture after a failed frame: {:?}.", reason);
@@ -566,8 +579,21 @@ impl Dispatch<WlCallback, Weak<Session>> for State {
         if let wl_callback::Event::Done { .. } = event
             && let Some(s) = owner.upgrade().filter(|s| !s.dead.load(Ordering::Acquire)) {
             let mut inner = s.inner.lock().unwrap();
-            inner.retry_pending = false;
-            if inner.wanted { s.start(&mut inner); }
+            let Some(current) = inner.retry_pending.take() else { return };
+            if !inner.wanted { return; }
+            if current {
+                // Bound retries for an unchanged batch. An animated resize
+                // is not a permanent buffer incompatibility.
+                if inner.failures != 0 {
+                    quickshell::qs_log!(warn, LOG, "Ending window capture: unchanged buffer constraints rejected twice.");
+                    drop(inner);
+                    s.end();
+                    return;
+                }
+                inner.failures += 1;
+                s.retire(&mut inner);
+            }
+            s.start(&mut inner);
         }
     }
 }

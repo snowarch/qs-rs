@@ -1275,6 +1275,7 @@ dependencies = [
 name = "quickshell_wayland"
 version = "0.1.17"
 dependencies = [
+ "async-io",
  "cc",
  "cxx",
  "cxx-qt",
