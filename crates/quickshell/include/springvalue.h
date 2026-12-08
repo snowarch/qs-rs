@@ -1,14 +1,12 @@
 #pragma once
 // SpringValue: IrisSpring (inir modules/iris/components/IrisSpring.qml) backed by the Rust spring
-// integrator (src/spring.rs), stepped by the animation driver at the time each frame is meant to be
-// on screen.
+// integrator (src/spring.rs), stepped on the same logical animation timeline as Qt.
 #include <QtCore/QAbstractAnimation>
 #include <QtCore/QObject>
 #include <QtQml/QJSValue>
 #include <QtQml/QQmlParserStatus>
 #include <QtQml/qqml.h>
 #include <cmath>
-#include "frameclock.h"
 #include "quickshell/src/spring.cxx.h"
 
 class SpringValue;
@@ -101,13 +99,13 @@ public:
 		if (this->engine->complete(this->mTo)) emit this->valueChanged();
 	}
 
-	void tick() {
-		qint64 now = qsrs::frameclock::step_ns > 0 ? qsrs::frameclock::step_ns : qsrs::frameclock::now_ns();
-		qint64 frame = qsrs::frameclock::period_ns > 0 ? qsrs::frameclock::period_ns : 16'000'000;
-		if (this->lastNs == 0) this->lastNs = now - qBound<qint64>(0, now - this->kickNs, frame);
-		double dt = qMin(0.034, double(now - this->lastNs) / 1e9);
-		if (dt <= 0) return;
-		this->lastNs = now;
+	void tick(int timeMs) {
+		// The Rust solver is analytical, not an Euler integrator. Clamping
+		// elapsed time discards missed refreshes and makes springs lag behind
+		// NumberAnimation. The ticker also respects the driver's slow clock.
+		if (timeMs <= this->lastMs) return;
+		const double dt = double(timeMs - this->lastMs) / 1000.0;
+		this->lastMs = timeMs;
 		auto out = this->engine->step(dt, this->mTo, this->mMinimum, this->mEpsilon);
 		if (out.settled) {
 			bool was = this->isRunning();
@@ -171,8 +169,7 @@ private:
 			return;
 		}
 		if (out.start_ticker) {
-			this->lastNs = 0;
-			this->kickNs = qsrs::frameclock::now_ns();
+			this->lastMs = 0;
 			this->ticker.start();
 			emit this->runningChanged();
 		}
@@ -190,9 +187,8 @@ private:
 	QJSValue mRecede;
 	qsrs::spring::SpringParams emergeParams {};
 	qsrs::spring::SpringParams recedeParams {};
-	qint64 lastNs = 0;
-	qint64 kickNs = 0;
+	int lastMs = 0;
 };
 
 inline QsSpringTicker::QsSpringTicker(SpringValue* spring): spring(spring) {}
-inline void QsSpringTicker::updateCurrentTime(int) { this->spring->tick(); }
+inline void QsSpringTicker::updateCurrentTime(int timeMs) { this->spring->tick(timeMs); }

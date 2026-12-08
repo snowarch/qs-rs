@@ -478,12 +478,20 @@ public:
 protected:
 	void start() override {
 		this->origin = fc::now_ns();
+		this->queued = false;
+		this->pending = 0;
+		this->lastStep = this->origin;
+		this->slowFrames = false;
+		for (auto& f: this->frames) f = {};
 		fc::step_ns = this->origin;
 		QAnimationDriver::start();
 		this->rearm(fc::period_ns);
 	}
 	void stop() override {
 		this->timer.stop();
+		this->queued = false;
+		this->pending = 0;
+		++this->epoch;
 		QAnimationDriver::stop();
 	}
 
@@ -516,8 +524,8 @@ private:
 		this->queued = true;
 		// After renderWindow returns: the step dirties windows, and a request made inside the
 		// frame would be dropped by the render loop's own bookkeeping.
-		QMetaObject::invokeMethod(this, [this] {
-			if (!this->queued) return;
+		QMetaObject::invokeMethod(this, [this, epoch = this->epoch] {
+			if (epoch != this->epoch || !this->queued) return;
 			this->queued = false;
 			if (this->isRunning()) this->step(this->pending);
 		}, Qt::QueuedConnection);
@@ -547,6 +555,7 @@ private:
 	QHash<QQuickWindow*, Frame> frames;
 	qint64 origin = 0;
 	bool queued = false;
+	quint64 epoch = 0;
 	qint64 pending = 0, lastStep = 0;
 	bool slowFrames = false;
 };
