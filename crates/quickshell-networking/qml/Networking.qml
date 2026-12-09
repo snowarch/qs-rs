@@ -15,6 +15,11 @@ QtObject {
     readonly property bool canCheckConnectivity: _nm.ConnectivityCheckAvailable ?? false
     property bool connectivityCheckEnabled: false
     readonly property int connectivity: _nm.Connectivity ?? NetworkConnectivity.Unknown
+    readonly property var linkState: _linkState
+    signal connectionsChanged()
+    property var _linkState: ({ ethernet: false, wifi: false, wifiDevice: false, wifiEnabled: false,
+        wifiStatus: "disconnected", connectivity: "unknown", name: "", strength: 0 })
+    property string _activeConnections: ""
 
     function checkConnectivity() {
         if (!connectivityCheckEnabled || !canCheckConnectivity) return
@@ -193,6 +198,38 @@ QtObject {
         if (values.length !== d.networks.values.length) d.networks.values = values
     }
 
+    function _syncLink() {
+        const devices = _deviceOrder.map(path => _objects[path]?.[_devIface]).filter(Boolean)
+        const wireless = _deviceOrder.filter(path => _objects[path]?.[_devIface]?.DeviceType === 2)
+        const primary = _nm.PrimaryConnection ?? "/"
+        const connected = wireless.filter(path => _objects[path][_devIface].State === 100)
+        const selected = connected.find(path => _objects[path][_devIface].ActiveConnection === primary) ?? connected[0]
+        const states = wireless.map(path => Number(_objects[path][_devIface].State ?? 0))
+        const connectivity = ["unknown", "none", "portal", "limited", "full"][_nm.Connectivity ?? 0] ?? "unknown"
+        const enabled = Boolean(_nm.WirelessEnabled)
+        const status = selected ? (connectivity === "limited" ? "limited" : "connected")
+            : states.some(state => state > 30 && state < 100) ? "connecting"
+            : wireless.length > 0 && (!enabled || states.every(state => state <= 20)) ? "disabled" : "disconnected"
+        const ap = selected ? _objects[selected]?.[_wifiIface]?.ActiveAccessPoint : null
+        const connections = (_nm.ActiveConnections ?? []).map(path => ({ path, props: _objects[path]?.[_activeIface] })).filter(entry => entry.props)
+        const carriers = ["802-11-wireless", "802-3-ethernet"]
+        const skipped = ["vpn", "wireguard", "tun", "tap", "bridge", "loopback"]
+        const carrier = connections.find(entry => entry.path === primary && carriers.includes(entry.props.Type))
+            ?? connections.find(entry => carriers.includes(entry.props.Type))
+            ?? connections.find(entry => !skipped.includes(entry.props.Type))
+        const next = { ethernet: devices.some(dev => dev.DeviceType === 1 && dev.State === 100),
+            wifi: status === "connected", wifiDevice: wireless.length > 0, wifiEnabled: enabled, wifiStatus: status,
+            connectivity, name: String(carrier?.props.Id ?? ""),
+            strength: selected ? Number(_objects[ap]?.[_apIface]?.Strength ?? 0) : 0 }
+        const fingerprint = JSON.stringify(connections.map(entry => [entry.path, entry.props.Id, entry.props.Type, entry.props.State]))
+        const previous = root._linkState
+        const changed = Object.keys(next).filter(key => next[key] !== previous[key])
+        const connectionsChanged = fingerprint !== root._activeConnections || changed.some(key => key !== "strength")
+        root._activeConnections = fingerprint
+        if (changed.length > 0) root._linkState = next
+        if (connectionsChanged) root.connectionsChanged()
+    }
+
     function _sync() {
         _queued = false
         for (const path of _deviceOrder) {
@@ -220,6 +257,7 @@ QtObject {
         }
         const list = _deviceOrder.map(p => _devices[p])
         if (list.length !== devices.values.length || list.some((d, i) => d !== devices.values[i])) devices.values = list
+        root._syncLink()
     }
 
     function _syncManager() {
@@ -256,6 +294,7 @@ QtObject {
             for (const i in ifaces) obj[i] = ifaces[i]
             if (ifaces[root._nmIface]) { root._nm = obj[root._nmIface]; root._syncManager() }
             if (ifaces[root._devIface]) root._addDevice(path, ifaces[root._devIface])
+            if (ifaces["org.freedesktop.NetworkManager.Settings.Connection"]) root.connectionsChanged()
             root._schedule()
         }
         function onInterfacesRemoved(path, ifaces) {
@@ -264,6 +303,7 @@ QtObject {
             for (const i of ifaces) delete obj[i]
             if (Object.keys(obj).length === 0) delete root._objects[path]
             if (ifaces.includes(root._devIface)) root._removeDevice(path)
+            if (ifaces.includes("org.freedesktop.NetworkManager.Settings.Connection")) root.connectionsChanged()
             root._schedule()
         }
         function onPropertiesChanged(path, iface, json) {
@@ -298,10 +338,18 @@ QtObject {
             s._loaded = true
             root._schedule()
         }
-        function onSettingsUpdated(path) { if (root._settings[path]) NmCore.loadSettings(path) }
+        function onSettingsUpdated(path) {
+            if (root._settings[path]) NmCore.loadSettings(path)
+            root.connectionsChanged()
+        }
         function onServiceLost() {
             for (const p of root._deviceOrder.slice()) root._removeDevice(p)
+            for (const s of Object.values(root._settings)) s.destroy()
+            root._settings = {}
             root._objects = {}
+            root._nm = {}
+            root._syncManager()
+            root._syncLink()
             root._backend = NetworkBackendType.None
         }
     }

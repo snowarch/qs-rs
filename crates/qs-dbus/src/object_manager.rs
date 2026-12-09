@@ -3,6 +3,10 @@
 
 use crate::props_json;
 use std::collections::HashMap;
+use std::future::{Future, poll_fn};
+use std::pin::{Pin, pin};
+use std::task::Poll;
+use zbus::export::futures_core::Stream;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 use zbus::{Connection, Proxy};
 
@@ -68,4 +72,45 @@ pub async fn run(conn: &Connection, service: &str, root: &str, emit: impl Fn(Eve
         }
     }
     Ok(())
+}
+
+pub async fn watch(conn: &Connection, service: &str, root: &str, emit: impl Fn(Event), lost: impl Fn()) -> zbus::Result<()> {
+    let mut owners = crate::name_owner_changes(conn, service).await?;
+    let bus = Proxy::new(conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus").await?;
+    let mut owner: Option<String> = bus.call("GetNameOwner", &(service,)).await.ok();
+    loop {
+        let Some(current) = owner.take() else {
+            let Some(msg) = crate::rt::next(&mut owners).await else { return Ok(()) };
+            owner = crate::owner_change(&msg?).and_then(|(_, _, new)| (!new.is_empty()).then_some(new));
+            continue;
+        };
+        let mut active = pin!(run(conn, &current, root, &emit));
+        let mut running = true;
+        let replacement = poll_fn(|cx| {
+            loop {
+                match Pin::new(&mut owners).poll_next(cx) {
+                    Poll::Ready(Some(Ok(msg))) => {
+                        if let Some((_, old, new)) = crate::owner_change(&msg)
+                            && old == current && new != current {
+                            return Poll::Ready(Ok(Some(new)));
+                        }
+                    }
+                    Poll::Ready(Some(Err(e))) => return Poll::Ready(Err(e)),
+                    Poll::Ready(None) => return Poll::Ready(Ok(None)),
+                    Poll::Pending => break,
+                }
+            }
+            if running && let Poll::Ready(result) = active.as_mut().poll(cx) {
+                running = false;
+                lost();
+                if let Err(e) = result {
+                    quickshell::qs_log!(warn, "quickshell.dbus", "{service}: {e}");
+                }
+            }
+            Poll::Pending
+        }).await;
+        if running { lost(); }
+        let Some(next) = replacement? else { return Ok(()) };
+        owner = (!next.is_empty()).then_some(next);
+    }
 }
