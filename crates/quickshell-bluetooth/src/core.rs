@@ -42,6 +42,9 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "callFinished"]
         fn call_finished(self: Pin<&mut BluezCore>, path: QString, method: QString, error: QString);
+        #[qsignal]
+        #[cxx_name = "serviceLost"]
+        fn service_lost(self: Pin<&mut BluezCore>);
     }
 
     impl cxx_qt::Initialize for BluezCore {}
@@ -49,38 +52,38 @@ pub mod qobject {
 }
 
 use core::pin::Pin;
-use cxx_qt::Threading;
+use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QStringList};
 use qs_dbus::object_manager::{self, Event};
-use qs_dbus::{zbus, Bus, SetValue};
+use qs_dbus::{Bus, SetValue};
+use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 
 const BLUEZ: &str = "org.bluez";
 
 pub struct BluezCoreRust {
     worker: qs_dbus::Worker,
+    subscription: Option<qs_dbus::rt::Subscription>,
+    generation: Arc<AtomicU64>,
 }
 
 impl Default for BluezCoreRust {
     fn default() -> Self {
-        Self { worker: qs_dbus::Worker::new(Bus::System, "Bluetooth") }
+        Self { worker: qs_dbus::Worker::new(Bus::System, "Bluetooth"), subscription: None, generation: Arc::new(AtomicU64::new(0)) }
     }
 }
 
 impl cxx_qt::Initialize for qobject::BluezCore {
-    fn initialize(self: Pin<&mut Self>) {
+    fn initialize(mut self: Pin<&mut Self>) {
         let qt = self.qt_thread();
-        qs_dbus::rt::spawn(async move {
+        let generation = self.generation.clone();
+        self.as_mut().rust_mut().subscription = Some(qs_dbus::rt::subscribe(async move {
             let conn = match Bus::System.connect().await {
                 Ok(c) => c,
                 Err(e) => return quickshell::qs_log!(warn, "quickshell.bluetooth", "no system bus: {e}"),
             };
-            // No D-Bus activation: without an adapter bluetooth.service fails on every start
-            // (ConditionPathIsDirectory=/sys/class/bluetooth), and upstream never starts it either.
-            // Unlike upstream, bluez showing up later (a dongle plugged in) still attaches.
-            if let Err(e) = wait_for_bluez(&conn).await {
-                return quickshell::qs_log!(warn, "quickshell.bluetooth", "{e}");
-            }
-            let res = object_manager::run(&conn, BLUEZ, "/", |event| {
+            // Follow the actual owner without activating BlueZ on systems
+            // without adapters. A later owner gets a fresh snapshot.
+            let res = object_manager::watch(&conn, BLUEZ, "/", |event| {
                 let _ = match event {
                     Event::InterfacesAdded(path, json) => qt.queue(move |this| this.interfaces_added(QString::from(&path), QString::from(&json))),
                     Event::InterfacesRemoved(path, ifaces) => qt.queue(move |this| {
@@ -95,30 +98,16 @@ impl cxx_qt::Initialize for qobject::BluezCore {
                     }
                     Event::Signal(_) => Ok(()),
                 };
+            }, || {
+                generation.fetch_add(1, Ordering::AcqRel);
+                let _ = qt.queue(|this| this.service_lost());
             })
             .await;
             if let Err(e) = res {
                 quickshell::qs_log!(warn, "quickshell.bluetooth", "{e}");
             }
-        });
+        }));
     }
-}
-
-async fn wait_for_bluez(conn: &zbus::Connection) -> zbus::Result<()> {
-    // Subscribed before asking, so an owner arriving in between is not missed.
-    let mut owners = qs_dbus::name_owner_changes(conn, BLUEZ).await?;
-    let bus = zbus::Proxy::new(conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus").await?;
-    let owned: bool = bus.call("NameHasOwner", &(BLUEZ,)).await?;
-    if owned {
-        return Ok(());
-    }
-    quickshell::qs_log!(debug, "quickshell.bluetooth", "BlueZ is not running; waiting for it.");
-    while let Some(msg) = qs_dbus::rt::next(&mut owners).await {
-        if qs_dbus::owner_change(&msg?).is_some_and(|(_, _, new)| !new.is_empty()) {
-            return Ok(());
-        }
-    }
-    Ok(())
 }
 
 impl qobject::BluezCore {
@@ -144,10 +133,16 @@ impl qobject::BluezCore {
     fn call(&self, path: &QString, iface: &QString, method: &QString, object_arg: &QString) {
         let (path, iface, method, arg) = (path.to_string(), iface.to_string(), method.to_string(), object_arg.to_string());
         let qt = self.qt_thread();
+        let generation = self.generation.clone();
+        let requested = generation.load(Ordering::Acquire);
         self.worker.run(format!("Bluetooth: {method} on {path}"), move |conn| async move {
             let res = qs_dbus::call(&conn, BLUEZ, &path, &iface, &method, (!arg.is_empty()).then_some(arg.as_str())).await;
             let error = res.as_ref().err().map(|e| e.to_string()).unwrap_or_default();
-            let _ = qt.queue(move |this| this.call_finished(QString::from(&path), QString::from(&method), QString::from(&error)));
+            let _ = qt.queue(move |this| {
+                if generation.load(Ordering::Acquire) == requested {
+                    this.call_finished(QString::from(&path), QString::from(&method), QString::from(&error));
+                }
+            });
             res
         });
     }

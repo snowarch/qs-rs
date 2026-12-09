@@ -1,6 +1,6 @@
 //! MPRIS players on the session bus. Three signal streams (owner changes of
 //! org.mpris.MediaPlayer2.*, PropertiesChanged and Seeked on /org/mpris/MediaPlayer2) run on
-//! their own threads; reads and calls run in order on one worker thread. Players are keyed by their
+//! the shared D-Bus executor; reads and calls run in order on a worker. Players are keyed by their
 //! well-known name; signals arrive from unique names and are mapped back.
 
 #[cxx_qt::bridge]
@@ -65,9 +65,9 @@ pub mod qobject {
 }
 
 use core::pin::Pin;
-use cxx_qt::{CxxQtThread, Threading};
+use cxx_qt::{CxxQtThread, CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use qs_dbus::rt::{next, spawn};
+use qs_dbus::rt::{next, spawn, subscribe, Subscription};
 use qs_dbus::zbus::{self, message::Type, Connection, MatchRule, Proxy};
 use qs_dbus::{get_all, props_json, signals, Bus, SetValue};
 use std::collections::HashMap;
@@ -82,11 +82,12 @@ type Qt = CxxQtThread<qobject::MprisCore>;
 
 pub struct MprisCoreRust {
     worker: qs_dbus::Worker,
+    subscription: Option<Subscription>,
 }
 
 impl Default for MprisCoreRust {
     fn default() -> Self {
-        Self { worker: qs_dbus::Worker::new(Bus::Session, "Mpris") }
+        Self { worker: qs_dbus::Worker::new(Bus::Session, "Mpris"), subscription: None }
     }
 }
 
@@ -149,9 +150,9 @@ async fn run(conn: Connection, qt: Qt) -> zbus::Result<()> {
             }
     }
 
-    {
+    let _properties = {
         let (qt, owners) = (qt.clone(), owners.clone());
-        spawn(async move {
+        subscribe(async move {
             while let Some(msg) = next(&mut props).await {
                 let Ok(msg) = msg else { continue };
                 let Some(unique) = msg.header().sender().map(|s| s.to_string()) else { continue };
@@ -160,11 +161,11 @@ async fn run(conn: Connection, qt: Qt) -> zbus::Result<()> {
                     emit_props(&qt, &name, &iface, &changed);
                 }
             }
-        });
-    }
-    {
+        })
+    };
+    let _seeks = {
         let (qt, owners) = (qt.clone(), owners.clone());
-        spawn(async move {
+        subscribe(async move {
             while let Some(msg) = next(&mut seeks).await {
                 let Ok(msg) = msg else { continue };
                 let Some(name) = msg.header().sender().and_then(|s| owners.name_of(s.as_str())) else { continue };
@@ -172,8 +173,8 @@ async fn run(conn: Connection, qt: Qt) -> zbus::Result<()> {
                     let _ = qt.queue(move |this| this.seeked(QString::from(&name), pos));
                 }
             }
-        });
-    }
+        })
+    };
     while let Some(msg) = next(&mut changes).await {
         let Some((name, old, new)) = qs_dbus::owner_change(&msg?) else { continue };
         if !name.starts_with(PREFIX) {
@@ -192,9 +193,9 @@ async fn run(conn: Connection, qt: Qt) -> zbus::Result<()> {
 }
 
 impl cxx_qt::Initialize for qobject::MprisCore {
-    fn initialize(self: Pin<&mut Self>) {
+    fn initialize(mut self: Pin<&mut Self>) {
         let qt = self.qt_thread();
-        spawn(async move {
+        self.as_mut().rust_mut().subscription = Some(subscribe(async move {
             let conn = match Bus::Session.connect().await {
                 Ok(c) => c,
                 Err(e) => return quickshell::qs_log!(warn, "quickshell.service.mpris.watcher", "no session bus: {e}"),
@@ -202,7 +203,7 @@ impl cxx_qt::Initialize for qobject::MprisCore {
             if let Err(e) = run(conn, qt).await {
                 quickshell::qs_log!(warn, "quickshell.service.mpris.watcher", "{e}");
             }
-        });
+        }));
     }
 }
 

@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 use std::future::Future;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll, Wake, Waker};
@@ -82,6 +82,30 @@ fn run() {
 /// Runs `future` on the D-Bus thread. Never blocks; callable from any thread.
 pub fn spawn(future: impl Future<Output = ()> + Send + 'static) {
     schedule(Arc::new(Task { future: Mutex::new(Some(Box::pin(future))), queued: AtomicBool::new(false) }));
+}
+
+/// Owns a subscription for the lifetime of a QML generation. Dropping the
+/// handle wakes the executor and drops the future (including its streams),
+/// even if the service never sends another signal.
+#[must_use]
+pub struct Subscription {
+    _cancel: Sender<()>,
+}
+
+pub fn subscribe(future: impl Future<Output = ()> + Send + 'static) -> Subscription {
+    let (cancel, mut receiver) = channel::<()>();
+    spawn(async move {
+        let mut ended = pin!(receiver.recv());
+        let mut work = pin!(future);
+        std::future::poll_fn(|cx| {
+            if ended.as_mut().poll(cx).is_ready() {
+                Poll::Ready(())
+            } else {
+                work.as_mut().poll(cx)
+            }
+        }).await;
+    });
+    Subscription { _cancel: cancel }
 }
 
 /// The next item of a stream (what `StreamExt::next` does).
@@ -229,6 +253,25 @@ impl<T> Receiver<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_subscription_releases_idle_future() {
+        struct Dropped(std::sync::mpsc::Sender<()>);
+        impl Drop for Dropped {
+            fn drop(&mut self) { let _ = self.0.send(()); }
+        }
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let guard = Dropped(done_tx);
+        let subscription = subscribe(async move {
+            let _guard = guard;
+            started_tx.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        started_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        drop(subscription);
+        done_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    }
 
     #[test]
     fn tasks_and_channel_run_on_one_thread() {

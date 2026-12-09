@@ -45,9 +45,9 @@ pub mod qobject {
 }
 
 use core::pin::Pin;
-use cxx_qt::Threading;
+use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use qs_dbus::rt::next;
+use qs_dbus::rt::{next, subscribe, Subscription};
 use qs_dbus::zbus::{self, Proxy};
 use qs_dbus::{get_all, props_json, signals_from, Bus};
 use std::collections::HashMap;
@@ -60,16 +60,18 @@ const DEVICE_IFACE: &str = "org.freedesktop.UPower.Device";
 const PROPS_IFACE: &str = "org.freedesktop.DBus.Properties";
 
 #[derive(Default)]
-pub struct UPowerCoreRust;
+pub struct UPowerCoreRust {
+    subscription: Option<Subscription>,
+}
 
 fn json_of(props: &HashMap<String, OwnedValue>) -> String {
     props_json(props.iter().map(|(k, v)| (k, &**v)))
 }
 
 impl cxx_qt::Initialize for qobject::UPowerCore {
-    fn initialize(self: Pin<&mut Self>) {
+    fn initialize(mut self: Pin<&mut Self>) {
         let qt = self.qt_thread();
-        qs_dbus::rt::spawn(async move {
+        self.as_mut().rust_mut().subscription = Some(subscribe(async move {
             let props = |path: String, json: String| {
                 let _ = qt.queue(move |this| this.properties_changed(QString::from(&path), QString::from(&json)));
             };
@@ -102,7 +104,13 @@ impl cxx_qt::Initialize for qobject::UPowerCore {
                     match member.as_str() {
                         "PropertiesChanged" => {
                             let Ok((iface, changed, _)) = msg.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>() else { continue };
-                            let key = if iface == UPOWER { "/".to_string() } else { path.to_string() };
+                            let key = if iface == UPOWER && path.as_str() == UPOWER_PATH {
+                                "/".to_string()
+                            } else if iface == DEVICE_IFACE {
+                                path.to_string()
+                            } else {
+                                continue
+                            };
                             props(key, json_of(&changed));
                         }
                         "DeviceAdded" => {
@@ -124,7 +132,7 @@ impl cxx_qt::Initialize for qobject::UPowerCore {
             if let Err(e) = run.await {
                 quickshell::qs_log!(warn, "quickshell.service.upower", "{e}");
             }
-        });
+        }));
     }
 }
 
@@ -136,6 +144,7 @@ const PROFILES: [(&str, &str); 2] = [
 
 #[derive(Default)]
 pub struct PowerProfilesCoreRust {
+    subscription: Option<Subscription>,
     /// (service, path) once connected.
     target: Arc<Mutex<Option<(&'static str, &'static str)>>>,
     /// A profile asked for before the daemon answered: set as soon as it does (a shell restoring its profile at start
@@ -149,11 +158,11 @@ async fn set_profile(conn: &zbus::Connection, service: &'static str, path: &'sta
 }
 
 impl cxx_qt::Initialize for qobject::PowerProfilesCore {
-    fn initialize(self: Pin<&mut Self>) {
+    fn initialize(mut self: Pin<&mut Self>) {
         let qt = self.qt_thread();
         let target = self.target.clone();
         let pending = self.pending.clone();
-        qs_dbus::rt::spawn(async move {
+        self.as_mut().rust_mut().subscription = Some(subscribe(async move {
             let emit = |json: String| {
                 let _ = qt.queue(move |this| this.properties_changed(QString::from(&json)));
             };
@@ -174,10 +183,13 @@ impl cxx_qt::Initialize for qobject::PowerProfilesCore {
                             }
                             while let Some(msg) = next(&mut stream).await {
                                 let msg = msg?;
-                                if msg.header().member().map(|m| m.as_str()) != Some("PropertiesChanged") {
+                                let header = msg.header();
+                                if header.member().map(|m| m.as_str()) != Some("PropertiesChanged")
+                                    || header.path().map(|p| p.as_str()) != Some(path) {
                                     continue;
                                 }
-                                if let Ok((_, changed, _)) = msg.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>() {
+                                if let Ok((iface, changed, _)) = msg.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
+                                    && iface == service {
                                     emit(json_of(&changed));
                                 }
                             }
@@ -196,7 +208,7 @@ impl cxx_qt::Initialize for qobject::PowerProfilesCore {
                     quickshell::qs_log!(warn, "quickshell.service.powerprofiles", "{e}");
                 }
             }
-        });
+        }));
     }
 }
 

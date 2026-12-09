@@ -105,6 +105,19 @@ ShellRoot {
                 break
             case 6:
                 if (a.state !== BluetoothAdapterState.Disabling) return
+                mock.n = 3; mock.running = true
+                root.step = 7
+                break
+            case 7:
+                if (a || Bluetooth.devices.values.length !== 0) return
+                root.check("service loss cleared adapters", Bluetooth.adapters.values.length === 0)
+                mock.n = 4; mock.running = true
+                root.step = 8
+                break
+            case 8:
+                if (!a) return
+                root.check("replacement adapter", a.name === "replacement-adapter" && a.enabled)
+                root.check("replacement devices", Bluetooth.devices.values.length === 0 && a.devices.values.length === 0)
                 root.finish()
             }
         }

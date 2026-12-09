@@ -96,6 +96,16 @@ class Mock(dbus.service.Object):
             root.InterfacesAdded(dbus.ObjectPath(p), d.ifaces)
         elif step == 2:
             adapter.update(AD, {"PowerState": "on-disabling"})
+        elif step == 3:
+            bus.release_name("org.bluez")
+        elif step == 4:
+            # Replacement service exposes a different snapshot (no Speaker).
+            for path in list(objects):
+                if path != adapter.path:
+                    objects.pop(path).remove_from_connection()
+            adapter.ifaces[AD]["Alias"] = "replacement-adapter"
+            adapter.ifaces[AD]["PowerState"] = "on"
+            bus.request_name("org.bluez", dbus.bus.NAME_FLAG_DO_NOT_QUEUE)
 
 
 def device(address, name, icon, connected):

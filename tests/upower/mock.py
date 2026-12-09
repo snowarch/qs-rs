@@ -16,6 +16,7 @@ class Obj(dbus.service.Object):
     def __init__(self, bus, path, iface, props):
         super().__init__(bus, path)
         self.iface, self.props = iface, props
+        self.reads = 0
 
     @dbus.service.method(PROPS, in_signature="ss", out_signature="v")
     def Get(self, iface, name):
@@ -25,6 +26,7 @@ class Obj(dbus.service.Object):
     def GetAll(self, iface):
         if iface != self.iface:
             raise dbus.exceptions.DBusException("no such interface", name="org.freedesktop.DBus.Error.UnknownInterface")
+        self.reads += 1
         return self.props
 
     @dbus.service.method(PROPS, in_signature="ssv")
@@ -71,6 +73,10 @@ class UPower(Obj):
 
 
 class Mock(dbus.service.Object):
+    @dbus.service.method("org.qsrs.Mock", out_signature="u")
+    def MouseReads(self):
+        return mouse.reads
+
     @dbus.service.method("org.qsrs.Mock", in_signature="i")
     def Step(self, step):
         if step == 1:

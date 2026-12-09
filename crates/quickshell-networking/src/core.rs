@@ -80,7 +80,7 @@ pub mod qobject {
 }
 
 use core::pin::Pin;
-use cxx_qt::Threading;
+use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QStringList};
 use qs_dbus::object_manager::{self, Event};
 use qs_dbus::{Bus, SetValue};
@@ -96,11 +96,12 @@ type SettingsMap = HashMap<String, HashMap<String, OwnedValue>>;
 pub struct NmCoreRust {
     worker: qs_dbus::Worker,
     generation: Arc<AtomicU64>,
+    subscription: Option<qs_dbus::rt::Subscription>,
 }
 
 impl Default for NmCoreRust {
     fn default() -> Self {
-        Self { worker: qs_dbus::Worker::new(Bus::System, "Networking"), generation: Arc::new(AtomicU64::new(0)) }
+        Self { worker: qs_dbus::Worker::new(Bus::System, "Networking"), generation: Arc::new(AtomicU64::new(0)), subscription: None }
     }
 }
 
@@ -119,10 +120,10 @@ fn settings_json(map: &SettingsMap) -> String {
 }
 
 impl cxx_qt::Initialize for qobject::NmCore {
-    fn initialize(self: Pin<&mut Self>) {
+    fn initialize(mut self: Pin<&mut Self>) {
         let qt = self.qt_thread();
         let generation = self.generation.clone();
-        qs_dbus::rt::spawn(async move {
+        self.as_mut().rust_mut().subscription = Some(qs_dbus::rt::subscribe(async move {
             let conn = match Bus::System.connect().await {
                 Ok(c) => c,
                 Err(e) => return quickshell::qs_log!(warn, "quickshell.network", "no system bus: {e}"),
@@ -169,7 +170,7 @@ impl cxx_qt::Initialize for qobject::NmCore {
             })
             .await;
             if let Err(e) = res { quickshell::qs_log!(warn, "quickshell.network", "{e}"); }
-        });
+        }));
     }
 }
 

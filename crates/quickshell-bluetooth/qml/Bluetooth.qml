@@ -63,5 +63,15 @@ QtObject {
             } else if (iface === "org.bluez.Battery1") root._devices[path]?._updateBattery(p)
         }
         function onCallFinished(path, method, error) { root._devices[path]?._finished(method, error) }
+        function onServiceLost() {
+            const devices = Object.values(root._devices)
+            const adapters = Object.values(root._adapters)
+            root._devices = {}
+            root._adapters = {}
+            root._relink()
+            for (const a of adapters) a.devices.values = []
+            for (const d of devices) d.destroy()
+            for (const a of adapters) a.destroy()
+        }
     }
 }

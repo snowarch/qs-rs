@@ -27,6 +27,7 @@ class Properties(dbus.service.Object):
 class Manager(dbus.service.Object):
     @dbus.service.method("org.freedesktop.DBus.ObjectManager", out_signature="a{oa{sa{sv}}}")
     def GetManagedObjects(self):
+        self.snapshots += 1
         wireless = self.generation == 2
         objects = {
             dbus.ObjectPath(ROOT): {
@@ -57,6 +58,10 @@ class Manager(dbus.service.Object):
 
 
 class Mock(dbus.service.Object):
+    @dbus.service.method("org.qsrs.Mock", out_signature="u")
+    def SnapshotCount(self):
+        return manager.snapshots
+
     @dbus.service.method("org.qsrs.Mock", in_signature="i")
     def Step(self, step):
         if step == 1:
@@ -77,6 +82,7 @@ DBusGMainLoop(set_as_default=True)
 bus = dbus.SystemBus()
 manager = Manager(bus, "/org/freedesktop")
 manager.generation = 0
+manager.snapshots = 0
 nm = Properties(bus, ROOT)
 access = Properties(bus, ACCESS)
 mock = Mock(bus, "/org/qsrs/Mock")

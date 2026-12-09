@@ -10,6 +10,7 @@ PROPS = "org.freedesktop.DBus.Properties"
 APP = "org.mpris.MediaPlayer2"
 PL = "org.mpris.MediaPlayer2.Player"
 calls = []
+reads = 0
 
 
 def meta(n):
@@ -39,6 +40,8 @@ class Player(dbus.service.Object):
 
     @dbus.service.method(PROPS, in_signature="s", out_signature="a{sv}")
     def GetAll(self, iface):
+        global reads
+        reads += 1
         return self.ifaces[iface]
 
     @dbus.service.method(PROPS, in_signature="ssv")
@@ -89,6 +92,22 @@ class Player(dbus.service.Object):
 
 
 class Mock(dbus.service.Object):
+    @dbus.service.method("org.qsrs.Mock")
+    def ReplacePlayer(self):
+        global reads
+        reads = 0
+        bus.release_name("org.mpris.MediaPlayer2.qsrs")
+        player.ifaces[APP]["Identity"] = "Replacement Player"
+        GLib.timeout_add(200, self.acquire_player)
+
+    def acquire_player(self):
+        bus.request_name("org.mpris.MediaPlayer2.qsrs", dbus.bus.NAME_FLAG_DO_NOT_QUEUE)
+        return False
+
+    @dbus.service.method("org.qsrs.Mock", out_signature="u")
+    def ReadCount(self):
+        return reads
+
     @dbus.service.method("org.qsrs.Mock", out_signature="s")
     def Calls(self):
         return ";".join(calls)
