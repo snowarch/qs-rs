@@ -36,6 +36,14 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "propertiesChanged"]
         fn properties_changed(self: Pin<&mut PowerProfilesCore>, json: QString);
+        #[qsignal]
+        fn snapshot(self: Pin<&mut PowerProfilesCore>, json: QString);
+        #[qsignal]
+        #[cxx_name = "serviceLost"]
+        fn service_lost(self: Pin<&mut PowerProfilesCore>);
+        #[qsignal]
+        #[cxx_name = "profileRejected"]
+        fn profile_rejected(self: Pin<&mut PowerProfilesCore>);
     }
 
     impl cxx_qt::Initialize for UPowerCore {}
@@ -52,6 +60,10 @@ use qs_dbus::zbus::{self, Proxy};
 use qs_dbus::{get_all, props_json, signals_from, Bus};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::future::{Future, poll_fn};
+use std::pin::pin;
+use std::task::Poll;
+use zbus::export::futures_core::Stream;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 const UPOWER: &str = "org.freedesktop.UPower";
@@ -142,19 +154,51 @@ const PROFILES: [(&str, &str); 2] = [
     ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles"),
 ];
 
-#[derive(Default)]
-pub struct PowerProfilesCoreRust {
-    subscription: Option<Subscription>,
-    /// (service, path) once connected.
-    target: Arc<Mutex<Option<(&'static str, &'static str)>>>,
-    /// A profile asked for before the daemon answered: set as soon as it does (a shell restoring its profile at start
-    /// asks within the first milliseconds).
-    pending: Arc<Mutex<Option<String>>>,
+// Call the unique owner, not a replaceable well-known name. The interface
+// and path remain those of the selected modern or legacy service.
+#[derive(Clone, PartialEq, Eq)]
+struct ProfileTarget {
+    owner: String,
+    service: &'static str,
+    path: &'static str,
 }
 
-async fn set_profile(conn: &zbus::Connection, service: &'static str, path: &'static str, profile: &str) -> zbus::Result<()> {
-    let p = Proxy::new(conn, service, path, PROPS_IFACE).await?;
-    p.call::<_, _, ()>("Set", &(service, "ActiveProfile", Value::from(profile))).await
+pub struct PowerProfilesCoreRust {
+    subscription: Option<Subscription>,
+    target: Arc<Mutex<Option<ProfileTarget>>>,
+    pending: Arc<Mutex<Option<String>>>,
+    worker: qs_dbus::Worker,
+}
+
+impl Default for PowerProfilesCoreRust {
+    fn default() -> Self {
+        Self {
+            subscription: None,
+            target: Default::default(),
+            pending: Default::default(),
+            worker: qs_dbus::Worker::new(Bus::System, "PowerProfiles"),
+        }
+    }
+}
+
+impl Drop for PowerProfilesCoreRust {
+    fn drop(&mut self) {
+        *self.target.lock().unwrap() = None;
+    }
+}
+
+async fn set_profile(conn: &zbus::Connection, target: &ProfileTarget, profile: &str) -> zbus::Result<()> {
+    let p = Proxy::new(conn, target.owner.as_str(), target.path, PROPS_IFACE).await?;
+    p.call::<_, _, ()>("Set", &(target.service, "ActiveProfile", Value::from(profile))).await
+}
+
+async fn current_target(bus: &Proxy<'_>) -> Option<ProfileTarget> {
+    for (service, path) in PROFILES {
+        if let Ok(owner) = bus.call::<_, _, String>("GetNameOwner", &(service,)).await {
+            return Some(ProfileTarget { owner, service, path });
+        }
+    }
+    None
 }
 
 impl cxx_qt::Initialize for qobject::PowerProfilesCore {
@@ -163,21 +207,41 @@ impl cxx_qt::Initialize for qobject::PowerProfilesCore {
         let target = self.target.clone();
         let pending = self.pending.clone();
         self.as_mut().rust_mut().subscription = Some(subscribe(async move {
-            let emit = |json: String| {
-                let _ = qt.queue(move |this| this.properties_changed(QString::from(&json)));
-            };
             let run = async {
                 let conn = Bus::System.connect().await?;
-                let mut last = None;
-                for (service, path) in PROFILES {
-                    let mut stream = signals_from(&conn, service).await?;
-                    match get_all(&conn, service, path, service).await {
-                        Ok(props) => {
-                            *target.lock().unwrap() = Some((service, path));
-                            emit(json_of(&props));
-                            let asked = pending.lock().unwrap().take();
+                let mut modern = qs_dbus::name_owner_changes(&conn, PROFILES[0].0).await?;
+                let mut legacy = qs_dbus::name_owner_changes(&conn, PROFILES[1].0).await?;
+                let bus = Proxy::new(&conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus").await?;
+                let mut selected = current_target(&bus).await;
+                // Preserve activation on systems with an installed D-Bus
+                // service, but do not try to start a nonexistent daemon.
+                if selected.is_none() {
+                    let activatable: Vec<String> = bus.call("ListActivatableNames", &()).await?;
+                    for (service, _) in PROFILES {
+                        if !activatable.iter().any(|n| n == service) { continue; }
+                        if let Err(e) = bus.call::<_, _, u32>("StartServiceByName", &(service, 0u32)).await {
+                            quickshell::qs_log!(warn, "quickshell.service.powerprofiles", "{service}: {e}");
+                            continue;
+                        }
+                        selected = current_target(&bus).await;
+                        if selected.is_some() { break; }
+                    }
+                }
+                loop {
+                    let change = {
+                        let mut active = pin!(async {
+                            let Some(peer) = selected.as_ref() else { return zbus::Result::Ok(()) };
+                            let mut stream = signals_from(&conn, &peer.owner).await?;
+                            let props = get_all(&conn, &peer.owner, peer.path, peer.service).await?;
+                            let asked = {
+                                let mut target = target.lock().unwrap();
+                                *target = Some(peer.clone());
+                                pending.lock().unwrap().take()
+                            };
+                            let json = json_of(&props);
+                            let _ = qt.queue(move |this| this.snapshot(QString::from(&json)));
                             if let Some(profile) = asked {
-                                if let Err(e) = set_profile(&conn, service, path, &profile).await {
+                                if let Err(e) = set_profile(&conn, peer, &profile).await {
                                     quickshell::qs_log!(warn, "quickshell.service.powerprofiles", "could not set the profile to {profile}: {e}");
                                 }
                             }
@@ -185,28 +249,66 @@ impl cxx_qt::Initialize for qobject::PowerProfilesCore {
                                 let msg = msg?;
                                 let header = msg.header();
                                 if header.member().map(|m| m.as_str()) != Some("PropertiesChanged")
-                                    || header.path().map(|p| p.as_str()) != Some(path) {
-                                    continue;
-                                }
-                                if let Ok((iface, changed, _)) = msg.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
-                                    && iface == service {
-                                    emit(json_of(&changed));
+                                    || header.path().map(|p| p.as_str()) != Some(peer.path) { continue; }
+                                if let Ok((iface, changed, invalidated)) = msg.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
+                                    && iface == peer.service {
+                                    let json = if invalidated.is_empty() {
+                                        json_of(&changed)
+                                    } else {
+                                        json_of(&get_all(&conn, &peer.owner, peer.path, peer.service).await?)
+                                    };
+                                    let _ = qt.queue(move |this| this.properties_changed(QString::from(&json)));
                                 }
                             }
-                            return Ok(());
+                            Ok(())
+                        });
+                        let mut running = selected.is_some();
+                        let change = poll_fn(|cx| {
+                            for owners in [&mut modern, &mut legacy] {
+                                loop {
+                                    match Pin::new(&mut *owners).poll_next(cx) {
+                                        Poll::Ready(Some(Ok(msg))) => {
+                                            if let Some((name, old, new)) = qs_dbus::owner_change(&msg) {
+                                                // Ignore a queued acquisition already included in our snapshot
+                                                // and aliases of the same active service.
+                                                let relevant = selected.as_ref().is_none_or(|peer|
+                                                    (name == peer.service && old == peer.owner && new != peer.owner)
+                                                    || (!running && !new.is_empty()));
+                                                if relevant { return Poll::Ready(Ok(true)); }
+                                            }
+                                        }
+                                        Poll::Ready(Some(Err(e))) => return Poll::Ready(Err(e)),
+                                        Poll::Ready(None) => return Poll::Ready(Ok(false)),
+                                        Poll::Pending => break,
+                                    }
+                                }
+                            }
+                            if running && let Poll::Ready(result) = active.as_mut().poll(cx) {
+                                running = false;
+                                *target.lock().unwrap() = None;
+                                let _ = qt.queue(|this| this.service_lost());
+                                if let Err(e) = result {
+                                    quickshell::qs_log!(warn, "quickshell.service.powerprofiles", "{e}");
+                                }
+                            }
+                            Poll::Pending
+                        }).await;
+                        // End the owner-bound subscription before reading the next
+                        // owner. No stale request is sent to its replacement.
+                        if running {
+                            *target.lock().unwrap() = None;
+                            let _ = qt.queue(|this| this.service_lost());
                         }
-                        Err(e) => last = Some(e),
-                    }
+                        change
+                    };
+                    if !change? { return zbus::Result::Ok(()); }
+                    selected = current_target(&bus).await;
                 }
-                Err(last.unwrap_or(zbus::Error::Unsupported))
             };
             if let Err(e) = run.await {
-                // no daemon on this system: upstream's one line, so both runtimes log the same kind
-                if e.to_string().starts_with("org.freedesktop.DBus.Error.ServiceUnknown") {
-                    quickshell::qs_log!(warn, "quickshell.service.powerprofiles", "Could not start PowerProfilesDaemon. The PowerProfiles service will not work.");
-                } else {
-                    quickshell::qs_log!(warn, "quickshell.service.powerprofiles", "{e}");
-                }
+                *target.lock().unwrap() = None;
+                let _ = qt.queue(|this| this.service_lost());
+                quickshell::qs_log!(warn, "quickshell.service.powerprofiles", "{e}");
             }
         }));
     }
@@ -215,21 +317,21 @@ impl cxx_qt::Initialize for qobject::PowerProfilesCore {
 impl qobject::PowerProfilesCore {
     fn set_active_profile(&self, profile: &QString) {
         let profile = profile.to_string();
-        // Held under the target's lock, so the connecting task either sees it pending or this call sees the target.
         let target = self.target.lock().unwrap();
-        let Some((service, path)) = *target else {
+        let Some(peer) = target.clone() else {
             *self.pending.lock().unwrap() = Some(profile);
             return;
         };
         drop(target);
-        qs_dbus::rt::spawn(async move {
-            let res = async {
-                let conn = Bus::System.connect().await?;
-                set_profile(&conn, service, path, &profile).await
-            };
-            if let Err(e) = res.await {
-                quickshell::qs_log!(warn, "quickshell.service.powerprofiles", "could not set the profile to {profile}: {e}");
+        let current = self.target.clone();
+        let qt = self.qt_thread();
+        self.worker.run(format!("PowerProfiles: set {profile}"), move |conn| async move {
+            if current.lock().unwrap().as_ref() != Some(&peer) { return Ok(()) }
+            let result = set_profile(&conn, &peer, &profile).await;
+            if result.is_err() && current.lock().unwrap().as_ref() == Some(&peer) {
+                let _ = qt.queue(move |this| this.profile_rejected());
             }
+            result
         });
     }
 }

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Fake UPower and power-profiles-daemon on the bus in DBUS_SYSTEM_BUS_ADDRESS, for
 tests/qml/upower.qml. `org.qsrs.Mock.Step` changes state the way the real daemons would."""
+import os
+
 import dbus
 import dbus.service
 from dbus.mainloop.glib import DBusGMainLoop
@@ -10,6 +12,7 @@ PROPS = "org.freedesktop.DBus.Properties"
 UP = "org.freedesktop.UPower"
 DEV = "org.freedesktop.UPower.Device"
 PP = "org.freedesktop.UPower.PowerProfiles"
+LEGACY = "net.hadess.PowerProfiles"
 
 
 class Obj(dbus.service.Object):
@@ -17,6 +20,7 @@ class Obj(dbus.service.Object):
         super().__init__(bus, path)
         self.iface, self.props = iface, props
         self.reads = 0
+        self.reject_set = False
 
     @dbus.service.method(PROPS, in_signature="ss", out_signature="v")
     def Get(self, iface, name):
@@ -31,6 +35,8 @@ class Obj(dbus.service.Object):
 
     @dbus.service.method(PROPS, in_signature="ssv")
     def Set(self, iface, name, value):
+        if self.reject_set:
+            raise dbus.exceptions.DBusException("profile denied", name="org.freedesktop.DBus.Error.AccessDenied")
         self.update({name: value})
 
     @dbus.service.signal(PROPS, signature="sa{sv}as")
@@ -73,6 +79,27 @@ class UPower(Obj):
 
 
 class Mock(dbus.service.Object):
+    @dbus.service.method("org.qsrs.Mock", in_signature="i")
+    def ProfileStep(self, step):
+        if step == 1:
+            bus.release_name(PP)
+        elif step == 2:
+            profiles.props["ActiveProfile"] = "performance"
+            bus.request_name(PP, dbus.bus.NAME_FLAG_DO_NOT_QUEUE)
+        elif step == 3:
+            profiles.update({"ActiveProfile": "balanced"})
+        elif step == 4:
+            bus.release_name(PP)
+            legacy.props["ActiveProfile"] = "power-saver"
+            bus.request_name(LEGACY, dbus.bus.NAME_FLAG_DO_NOT_QUEUE)
+        elif step == 5:
+            bus.release_name(LEGACY)
+        elif step == 6:
+            legacy.reject_set = True
+        elif step == 7:
+            legacy.reject_set = False
+
+
     @dbus.service.method("org.qsrs.Mock", out_signature="u")
     def MouseReads(self):
         return mouse.reads
@@ -110,6 +137,9 @@ profiles = Obj(bus, "/org/freedesktop/UPower/PowerProfiles", PP, {
     "PerformanceDegraded": "",
     "ActiveProfileHolds": dbus.Array([hold], signature="a{sv}"),
 })
+legacy = Obj(bus, "/net/hadess/PowerProfiles", LEGACY, dict(profiles.props))
 mock = Mock(bus, "/org/qsrs/Mock")
-names = [dbus.service.BusName(n, bus) for n in (UP, PP, "org.qsrs.Mock")]
+names = [dbus.service.BusName(n, bus) for n in (UP, "org.qsrs.Mock")]
+if not os.environ.get("QSRS_POWER_ABSENT"):
+    names.append(dbus.service.BusName(PP, bus))
 GLib.MainLoop().run()
