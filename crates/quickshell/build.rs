@@ -24,7 +24,8 @@ fn main() {
             .qml_file(QmlFile::from("qml/Quickshell.qml").singleton(true))
             .qml_file(QmlFile::from("qml/QsMenuButtonType.qml").singleton(true)),
     )
-    .qt_module("Quick");
+    .qt_module("Quick")
+    .qt_module("Multimedia");
     // SAFETY: only adds an include path, a source file and a warning flag.
     let builder = unsafe {
         builder.cc_builder(move |cc| {
@@ -47,6 +48,7 @@ fn main() {
     .cpp_file("include/desktopentry.h")
     .cpp_file("include/folderlistmodel.h")
     .cpp_file("include/springvalue.h")
+    .cpp_file("include/videoframerelay.h")
     .cpp_file("include/fieldregion.h")
     .files(["src/global.rs", "src/util.rs", "src/clock.rs", "src/colorquantizer.rs", "src/desktopentry.rs", "src/folderlist.rs", "src/fieldregion.rs", "src/spring.rs", "src/errorlog.rs", "src/log.rs"])
     .build()
