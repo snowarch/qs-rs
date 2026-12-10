@@ -416,7 +416,7 @@ public:
 				// polish-time layout moves are caught too.
 				QObject::connect(w, &QQuickWindow::beforeSynchronizing, this, [w] { fc::quiet_short_texts(w); }, Qt::DirectConnection);
 				if (!qEnvironmentVariableIsSet("QSRS_PER_WINDOW_GL") && qgetenv("QSG_RENDER_LOOP") == "basic")
-					fc::install_manual_layer_coalescing(w);
+					fc::install_layer_coalescing(w);
 				QObject::connect(w, &QObject::destroyed, this, [this, w] { this->hooked.remove(w); });
 			}
 		}

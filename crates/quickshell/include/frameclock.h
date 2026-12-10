@@ -38,7 +38,7 @@ QString dirty_items(QWindow* window, int max);
 /// every move of an ancestor (src/cpp/windowprivate.cpp).
 void quiet_short_texts(QWindow* window);
 
-/// Coalesce update requests produced by a completed, explicitly scheduled RHI
-/// layer capture. Only in the shared GUI-thread render loop.
-void install_manual_layer_coalescing(QWindow* window);
+/// Coalesce redundant RHI layer requests in the shared GUI-thread render loop:
+/// live invalidation during sync and completed explicitly scheduled captures.
+void install_layer_coalescing(QWindow* window);
 } // namespace qsrs::frameclock

@@ -133,34 +133,48 @@ void frameclock::quiet_short_texts(QWindow* window) {
 	}
 }
 
-// In Qt's RHI layer, grab() marks its root dirty both before and after the
-// capture. updateRequested is wired to ShaderEffectSource::update(), so an
-// explicit scheduleUpdate() can produce a second whole-window render even
-// though the requested texture has already been captured. Keep the texture
-// provider and scene-graph notifications intact. Only the item's own request
-// is deferred, and only during an explicitly sampled, non-recursive capture.
-void frameclock::install_manual_layer_coalescing(QWindow* window) {
+// During Qt's sync, dirty source nodes already wake their live RHI layers for
+// the upcoming preprocess. Their updateRequested -> ShaderEffectSource::update
+// connection also schedules a redundant *next* whole-window render. Don't
+// request that second frame while syncing the same window. After sync, live
+// dependency changes must still wake the window. Manually sampled layers use
+// the scheduledUpdateCompleted signal to cancel a deferred redundant request.
+// Preserve texture-provider/scene-graph notifications and recursive layers.
+void frameclock::install_layer_coalescing(QWindow* window) {
 	auto* qw = qobject_cast<QQuickWindow*>(window);
-	if (!qw || qEnvironmentVariableIsSet("QSRS_NO_MANUAL_LAYER_COALESCE")) return;
+	if (!qw) return;
+	const bool manual = !qEnvironmentVariableIsSet("QSRS_NO_MANUAL_LAYER_COALESCE");
+	const bool automatic = !qEnvironmentVariableIsSet("QSRS_NO_LIVE_LAYER_COALESCE");
+	if (!manual && !automatic) return;
 	struct WindowState {
 		bool inFrame = false;
+		bool syncing = false;
 		QList<QPointer<QQuickShaderEffectSource>> sources;
 	};
 	struct RequestState { bool pending = false; };
 	auto state = std::make_shared<WindowState>();
-	auto attach = [state](QQuickShaderEffectSource* source) {
-		if (!source || source->live() || source->recursive()) return;
+	auto attach = [qw, state, manual, automatic](QQuickShaderEffectSource* source) {
+		if (!source || source->recursive()) return;
 		auto* layer = qobject_cast<QSGRhiLayer*>(source->*member(LayerTexture{}));
 		if (!layer || !QObject::disconnect(layer, SIGNAL(updateRequested()), source, SLOT(update()))) return;
 		auto request = std::make_shared<RequestState>();
 		QObject::connect(layer, &QSGLayer::scheduledUpdateCompleted, source, [request] {
 			request->pending = false;
 		}, Qt::DirectConnection);
-		QObject::connect(layer, &QSGLayer::updateRequested, source, [source, state, request, watched = QPointer<QSGRhiLayer>(layer)] {
-			if (!state->inFrame || source->live() || source->recursive()) {
+		QObject::connect(layer, &QSGLayer::updateRequested, source, [qw, source, state, request, manual, automatic, watched = QPointer<QSGRhiLayer>(layer)] {
+			if (source->recursive() || source->window() != qw || !state->inFrame) {
 				source->update();
 				return;
 			}
+			if (source->live()) {
+				// The upcoming preprocess samples the live texture. Requests
+				// raised during sync only wake that same render, not another one.
+				// Render-phase notifications may reflect a later dependency and
+				// must still be delivered.
+				if (!automatic || !state->syncing) source->update();
+				return;
+			}
+			if (!manual) { source->update(); return; }
 			if (request->pending) return;
 			request->pending = true;
 			QMetaObject::invokeMethod(source, [source, request, watched] {
@@ -172,20 +186,22 @@ void frameclock::install_manual_layer_coalescing(QWindow* window) {
 	};
 	QObject::connect(qw, &QQuickWindow::beforeSynchronizing, qw, [qw, state, attach] {
 		state->inFrame = true;
+		state->syncing = true;
 		state->sources.clear();
 		for (auto* item = QQuickWindowPrivate::get(qw)->dirtyItemList; item; item = QQuickItemPrivate::get(item)->nextDirtyItem) {
-			if (auto* source = qobject_cast<QQuickShaderEffectSource*>(item); source && !source->live() && !source->recursive()) {
+			if (auto* source = qobject_cast<QQuickShaderEffectSource*>(item); source && !source->recursive()) {
 				if (source->*member(LayerTexture{})) attach(source);
 				else state->sources.append(source);
 			}
 		}
 	}, Qt::DirectConnection);
 	QObject::connect(qw, &QQuickWindow::afterSynchronizing, qw, [state, attach] {
+		state->syncing = false;
 		for (const auto& source: state->sources) attach(source.data());
 		state->sources.clear();
 	}, Qt::DirectConnection);
-	QObject::connect(qw, &QQuickWindow::afterRendering, qw, [state] { state->inFrame = false; }, Qt::DirectConnection);
-	QObject::connect(qw, &QQuickWindow::sceneGraphInvalidated, qw, [state] { state->inFrame = false; state->sources.clear(); }, Qt::DirectConnection);
+	QObject::connect(qw, &QQuickWindow::afterRendering, qw, [state] { state->inFrame = state->syncing = false; }, Qt::DirectConnection);
+	QObject::connect(qw, &QQuickWindow::sceneGraphInvalidated, qw, [state] { state->inFrame = state->syncing = false; state->sources.clear(); }, Qt::DirectConnection);
 }
 
 bool screenChosen(QObject* proxy) {
