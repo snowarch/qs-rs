@@ -58,6 +58,22 @@ inline qint64 window_period_ns(QWindow* w) {
 	return qint64(1e9 / hz);
 }
 
+// Every window advances the same timeline, so neither its prediction nor its
+// same-vblank tolerance may skip the fastest screen's next deadline.
+constexpr qint64 animation_target_ns(qint64 start, qint64 now, qint64 period,
+                                     qint64 fastest, qint64 previous) {
+	if (fastest > 0) period = std::min(period, fastest);
+	const auto target = std::max<qint64>(start ? start + period : 0, now);
+	return target > previous + period / 2 ? target : 0;
+}
+
+// #4: a 60 Hz swap must neither jump past the next 180 Hz step nor suppress it.
+static_assert(animation_target_ns(1000000000, 1000000000, 16666667, 5555555, 1000000000) == 1005555555);
+static_assert(animation_target_ns(1000000000, 1000000000, 16666667, 5555555, 1005555555) == 0);
+static_assert(animation_target_ns(1000000000, 1000000000, 16666667, 16666667, 1000000000) == 1016666667);
+static_assert(animation_target_ns(1000000000, 1020000000, 16666667, 5555555, 1000000000) == 1020000000);
+static_assert(animation_target_ns(1000000000, 1000000000, 4000000, 5555555, 1000000000) == 1004000000);
+
 // Per window and per frame: where the time went, and how many refreshes went by without a new
 // frame while the window was asking for one. `qs frames start|stop|stats|reset` or
 // QSRS_FRAME_LOG=FILE at launch; FILE gets one line per frame (frames.h at the end of this file
@@ -517,9 +533,9 @@ private:
 		// they run on this driver. The timer then keeps the refresh between frames.
 		this->slowFrames = f.interval > period * 3 / 2;
 		if (f.interval > 0 && f.interval < period) period = f.interval;
-		auto target = std::max(f.start ? f.start + period : 0, fc::now_ns());
+		const auto target = animation_target_ns(f.start, fc::now_ns(), period, fc::period_ns, fc::step_ns);
 		// Another window's frame of the same refresh already stepped to this vblank.
-		if (target <= fc::step_ns + period / 2) return;
+		if (!target) return;
 		// A later frame while a step waits moves its time on; it used to be dropped.
 		this->pending = std::max(this->pending, target);
 		if (this->queued) return;
