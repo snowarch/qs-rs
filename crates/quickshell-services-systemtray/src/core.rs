@@ -52,7 +52,7 @@ use cxx_qt::{CxxQtThread, Threading};
 use cxx_qt_lib::QString;
 use qs_dbus::pixmap::{image_dir, Pixmap};
 use qs_dbus::rt::{next, spawn};
-use qs_dbus::{json_string, Bus, Worker};
+use qs_dbus::{json_string, peer_gone, Bus, Worker};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -294,7 +294,6 @@ async fn run_watcher() -> zbus::Result<()> {
 // ---- host ----
 
 struct Item {
-    service: String,
     path: String,
     /// Unique name the item's signals come from.
     owner: String,
@@ -357,7 +356,7 @@ impl Host {
             *s += 1;
             *s
         };
-        self.items.lock().unwrap().insert(key.clone(), Item { service, path, owner, n, files: Vec::new(), json: String::new() });
+        self.items.lock().unwrap().insert(key.clone(), Item { path, owner, n, files: Vec::new(), json: String::new() });
         self.refresh(key);
     }
 
@@ -383,9 +382,23 @@ impl Host {
     fn refresh(&self, key: String) {
         let host = self.clone();
         spawn(async move {
-            let Some((service, path)) = host.items.lock().unwrap().get(&key).map(|i| (i.service.clone(), i.path.clone())) else { return };
-            match qs_dbus::get_all(&host.conn, &service, &path, ITEM).await {
-                Ok(p) => host.emit(&key, &p),
+            let Some((owner, path, generation)) = host.items.lock().unwrap().get(&key)
+                .map(|item| (item.owner.clone(), item.path.clone(), item.n)) else { return };
+            match qs_dbus::get_all(&host.conn, &owner, &path, ITEM).await {
+                Ok(p) => {
+                    let current = host.items.lock().unwrap().get(&key)
+                        .is_some_and(|item| item.owner == owner && item.n == generation);
+                    if current {
+                        host.emit(&key, &p);
+                    }
+                }
+                Err(e) if peer_gone(&e) => {
+                    let current = host.items.lock().unwrap().get(&key)
+                        .is_some_and(|item| item.owner == owner && item.n == generation);
+                    if current {
+                        host.remove(&key);
+                    }
+                }
                 Err(e) => quickshell::qs_log!(warn, "quickshell.service.sni", "failed to load tray item {key}: {e}"),
             }
         });

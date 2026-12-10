@@ -84,6 +84,18 @@ ShellRoot {
             case 5:
                 if (root.reply === null) return
                 root.check("calls " + root.reply, root.reply === "(['pathonly Activate', 'named SecondaryActivate', 'pathonly Scroll 3 horizontal'],)")
+                root.mock("Stale")
+                root.step = 6
+                break
+            case 6:
+                if (items.length !== 2 || root.byId("stale") === null) return
+                root.check("stale item initially loaded", root.byId("stale").title === "Stale")
+                root.mock("FailStale")
+                root.step = 7
+                break
+            case 7:
+                if (items.length !== 1) return
+                root.check("stale peer removed", root.byId("stale") === null)
                 root.finish()
             }
         }

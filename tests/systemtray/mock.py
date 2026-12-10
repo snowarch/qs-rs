@@ -19,9 +19,13 @@ class Item(dbus.service.Object):
     def __init__(self, conn, path, props):
         super().__init__(conn, path)
         self.props = props
+        self.fail_get_all = False
 
     @dbus.service.method(PROPS, in_signature="s", out_signature="a{sv}")
     def GetAll(self, iface):
+        if self.fail_get_all:
+            raise dbus.exceptions.DBusException(
+                "status notifier peer disappeared", name="org.freedesktop.DBus.Error.ServiceUnknown")
         return dbus.Dictionary(self.props, signature="sv")
 
     @dbus.service.method(PROPS, in_signature="ss", out_signature="v")
@@ -70,6 +74,9 @@ named_conn = dbus.SessionBus(private=True)
 named_name = "org.kde.StatusNotifierItem-4242-1"
 named_conn.request_name(named_name)
 named = Item(named_conn, "/StatusNotifierItem", {**base("named", "Named"), "IconName": "folder"})
+stale_conn = None
+stale = None
+stale_name = "org.kde.StatusNotifierItem-4242-2"
 pathonly = Item(bus, "/org/ayatana/NotificationItem/pathonly",
                 {**base("pathonly", "Path only"), "IconPixmap": pixmap, "Menu": dbus.ObjectPath("/menu")})
 
@@ -159,6 +166,20 @@ class Mock(dbus.service.Object):
     @dbus.service.method("org.qsrs.Mock")
     def DropNamed(self):
         named_conn.release_name(named_name)
+
+    @dbus.service.method("org.qsrs.Mock")
+    def Stale(self):
+        global stale_conn, stale
+        stale_conn = dbus.SessionBus(private=True)
+        stale_conn.request_name(stale_name)
+        stale = Item(stale_conn, "/StatusNotifierItem", base("stale", "Stale"))
+        bus.get_object("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher").RegisterStatusNotifierItem(
+            stale_name, dbus_interface="org.kde.StatusNotifierWatcher")
+
+    @dbus.service.method("org.qsrs.Mock")
+    def FailStale(self):
+        stale.fail_get_all = True
+        stale.NewTitle()
 
     @dbus.service.method("org.qsrs.Mock")
     def Die(self):

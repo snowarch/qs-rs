@@ -76,6 +76,7 @@ ShellRoot {
                 if (!root.device("Mouse")) return
                 root.check("mouse type", root.device("Mouse").type === UPowerDeviceType.Mouse)
                 root.check("mouse not laptop battery", !root.device("Mouse").isLaptopBattery)
+                root.check("invalid string state becomes unknown", bat.state === UPowerDeviceState.Unknown)
                 root.mockStep(3)
                 root.step = 3
                 break

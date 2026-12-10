@@ -33,7 +33,10 @@ QtObject {
         if (p.TimeToFull !== undefined) timeToFull = p.TimeToFull
         if (p.Percentage !== undefined) percentage = p.Percentage * 0.01
         if (p.IsPresent !== undefined) isPresent = p.IsPresent
-        if (p.State !== undefined) state = p.State
+        if (p.State !== undefined) {
+            const value = Number(p.State)
+            state = Number.isInteger(value) ? value : UPowerDeviceState.Unknown
+        }
         if (p.Capacity !== undefined) healthPercentage = p.Capacity
         if (p.IconName !== undefined) iconName = p.IconName
         if (p.NativePath !== undefined) nativePath = p.NativePath

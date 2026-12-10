@@ -108,8 +108,9 @@ class Mock(dbus.service.Object):
     def Step(self, step):
         if step == 1:
             upower.update({"OnBattery": dbus.Boolean(True)})
-            battery.update({"Percentage": dbus.Double(40.0), "State": dbus.UInt32(2)})
+            battery.update({"Percentage": dbus.Double(40.0), "State": dbus.String("2")})
         elif step == 2:
+            battery.update({"State": dbus.String("not-a-state")})
             mouse_path = "/org/freedesktop/UPower/devices/mouse_0"
             global mouse
             mouse = Obj(bus, mouse_path, DEV, device(5, 80.0, 2, "Mouse"))
