@@ -102,6 +102,7 @@ public:
 		// `qs ui` places the surface on its output from these (a client never learns where it is).
 		window->setProperty("_qsAnchors", anchors);
 		window->setProperty("_qsMargins", QVariantList { left, top, right, bottom });
+		window->setProperty("_qsExclusiveZone", exclusiveZone);
 		ls->setAnchors(LayerShellQt::Window::Anchors(anchors));
 		ls->setLayer(LayerShellQt::Window::Layer(layer));
 		ls->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivity(keyboard));

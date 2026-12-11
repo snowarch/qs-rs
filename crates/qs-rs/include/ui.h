@@ -38,8 +38,35 @@ inline QString windowName(QQuickWindow* w) {
 	return out.replace(' ', '_');
 }
 
-// Wayland never tells a client where its surface is: a layer surface is placed here as the compositor places it
-// (anchors + margins on its output); any other window answers its own position, which niri leaves at 0,0.
+// Wayland never tells a client where its surface is. For a normal (zone zero)
+// layer surface, account for this shell's visible exclusive reservations on
+// the same output. Ignore-mode surfaces use the entire output. Reservations
+// from another client and ordering among exclusive surfaces are not observable.
+inline QRectF usableBounds(QScreen* screen) {
+	QRectF bounds(screen->geometry());
+	qreal left = 0, top = 0, right = 0, bottom = 0;
+	for (auto* window: QGuiApplication::topLevelWindows()) {
+		if (!window->isVisible() || window->screen() != screen) continue;
+		int zone = window->property("_qsExclusiveZone").toInt();
+		if (zone <= 0) continue;
+		auto margins = window->property("_qsMargins").toList();
+		// A valid reservation anchors one edge, optionally with both
+		// perpendicular edges. Corner and all-edge anchors reserve nothing.
+		switch (window->property("_qsAnchors").toInt()) {
+		case 1: case 13: top += std::max(0, zone + margins.value(1).toInt()); break;
+		case 2: case 14: bottom += std::max(0, zone + margins.value(3).toInt()); break;
+		case 4: case 7: left += std::max(0, zone + margins.value(0).toInt()); break;
+		case 8: case 11: right += std::max(0, zone + margins.value(2).toInt()); break;
+		}
+	}
+	bounds.adjust(left, top, -right, -bottom);
+	bounds.setWidth(std::max<qreal>(0, bounds.width()));
+	bounds.setHeight(std::max<qreal>(0, bounds.height()));
+	return bounds;
+}
+
+// Place a layer surface from the screen and its anchors/margins; ordinary
+// windows answer their own position, which a Wayland compositor may withhold.
 inline QPointF windowOrigin(QQuickWindow* w, bool* known = nullptr) {
 	auto anchors = w->property("_qsAnchors");
 	auto* screen = w->screen();
@@ -48,7 +75,9 @@ inline QPointF windowOrigin(QQuickWindow* w, bool* known = nullptr) {
 	int a = anchors.toInt();
 	auto m = w->property("_qsMargins").toList();
 	int ml = m.value(0).toInt(), mt = m.value(1).toInt(), mr = m.value(2).toInt(), mb = m.value(3).toInt();
-	auto g = screen->geometry();
+	auto zone = w->property("_qsExclusiveZone");
+	QRectF g = zone.isValid() && zone.toInt() == 0
+		? usableBounds(screen) : QRectF(screen->geometry());
 	bool top = a & 1, bottom = a & 2, left = a & 4, right = a & 8;
 	qreal x = left ? ml : right ? g.width() - w->width() - mr : (g.width() - w->width()) / 2.0;
 	qreal y = top ? mt : bottom ? g.height() - w->height() - mb : (g.height() - w->height()) / 2.0;
