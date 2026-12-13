@@ -34,7 +34,7 @@ struct ActionData {
 };
 
 struct EntryData {
-	QString id, name, genericName, startupClass, comment, icon, execString, workingDirectory;
+	QString id, name, unlocalizedName, genericName, startupClass, comment, icon, execString, workingDirectory;
 	bool noDisplay = false, hidden = false, terminal = false;
 	QList<QString> command, categories, keywords;
 	QList<ActionData> actions;
@@ -44,7 +44,7 @@ inline QList<EntryData> scan() {
 	QList<EntryData> out;
 	for (const auto& d: desktop_scan()) {
 		EntryData e {
-		    qstr(d.id), qstr(d.name), qstr(d.generic_name), qstr(d.startup_class), qstr(d.comment),
+		    qstr(d.id), qstr(d.name), qstr(d.unlocalized_name), qstr(d.generic_name), qstr(d.startup_class), qstr(d.comment),
 		    qstr(d.icon), qstr(d.exec_string), qstr(d.working_directory), d.no_display, d.hidden,
 		    d.terminal, qlist(d.command), qlist(d.categories), qlist(d.keywords), {}
 		};
@@ -112,6 +112,7 @@ class DesktopEntry: public QObject {
 	Q_PROPERTY(QString id READ id CONSTANT);
 	Q_PROPERTY(QString name READ name NOTIFY nameChanged);
 	Q_PROPERTY(QString genericName READ genericName NOTIFY genericNameChanged);
+	Q_PROPERTY(QString unlocalizedName READ unlocalizedName NOTIFY unlocalizedNameChanged);
 	Q_PROPERTY(QString startupClass READ startupClass NOTIFY startupClassChanged);
 	Q_PROPERTY(bool noDisplay READ noDisplay NOTIFY noDisplayChanged);
 	Q_PROPERTY(QString comment READ comment NOTIFY commentChanged);
@@ -136,6 +137,7 @@ public:
 
 	void updateState(const qsrs::desktop::EntryData& d) {
 		this->setName(d.name);
+		this->setUnlocalizedName(d.unlocalizedName);
 		this->setGenericName(d.genericName);
 		this->setStartupClass(d.startupClass);
 		this->setNoDisplay(d.noDisplay);
@@ -171,6 +173,7 @@ public:
 signals:
 	void nameChanged();
 	void genericNameChanged();
+	void unlocalizedNameChanged();
 	void startupClassChanged();
 	void noDisplayChanged();
 	void commentChanged();
@@ -187,6 +190,7 @@ private:
 	QList<DesktopAction*> mActions;
 	QSRS_DE_PROP(QString, name, Name)
 	QSRS_DE_PROP(QString, genericName, GenericName)
+	QSRS_DE_PROP(QString, unlocalizedName, UnlocalizedName)
 	QSRS_DE_PROP(QString, startupClass, StartupClass)
 	QSRS_DE_PROP(bool, noDisplay, NoDisplay)
 	QSRS_DE_PROP(QString, comment, Comment)

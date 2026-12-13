@@ -15,6 +15,7 @@ pub mod ffi {
     struct DesktopEntryData {
         id: String,
         name: String,
+        unlocalized_name: String,
         generic_name: String,
         startup_class: String,
         no_display: bool,
@@ -155,6 +156,7 @@ pub fn parse_text<'a>(id: &str, text: &'a str) -> DesktopEntryData {
     let mut data = DesktopEntryData {
         id: id.to_string(),
         name: String::new(),
+        unlocalized_name: String::new(),
         generic_name: String::new(),
         startup_class: String::new(),
         no_display: false,
@@ -246,6 +248,10 @@ pub fn parse_text<'a>(id: &str, text: &'a str) -> DesktopEntryData {
         }
         if !relevant_key(group, key) {
             continue;
+        }
+        // Keep the base name for searches even when a more specific translation wins.
+        if group == "Desktop Entry" && key == "Name" && !locale.is_valid() {
+            data.unlocalized_name = value.to_string();
         }
         let new_score = if locale.is_valid() { system.match_score(&locale) } else { 0 };
         if locale.is_valid() && new_score == 0 {

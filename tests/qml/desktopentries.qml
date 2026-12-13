@@ -40,8 +40,8 @@ ShellRoot {
         check("action icon", foo.actions[0].icon === "sec");
         check("hidden masks", DesktopEntries.byId("hideme") === null);
         check("subdir id", DesktopEntries.byId("kde-sub")?.name === "Sub");
-        check("lowercase byId", DesktopEntries.byId("mixed.case")?.name === "Mixed");
-        check("exact byId", DesktopEntries.byId("Mixed.Case")?.name === "Mixed");
+        check("lowercase byId", DesktopEntries.byId("mixed.case")?.name === "Lautstärke");
+        check("exact byId", DesktopEntries.byId("Mixed.Case")?.unlocalizedName === "Volume Control");
         check("link skipped", DesktopEntries.byId("link") === null);
         check("heuristic startupClass", DesktopEntries.heuristicLookup("FooWin") === foo);
         check("heuristic lowercase", DesktopEntries.heuristicLookup("foowin") === foo);

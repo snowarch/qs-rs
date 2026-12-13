@@ -19,5 +19,5 @@ entry "$D/home/applications/foo.desktop" "Foo home" "Name[zz]=Wrong" "StartupWMC
   "Actions=second;first;" "" "[Desktop Action first]" "Name=First" "Exec=touch $D/first" \
   "[Desktop Action second]" "Name=Second" "Icon=sec"
 printf '[Desktop Entry]\nType=Application\nHidden=true\n' >"$D/home/applications/hideme.desktop"
-entry "$D/home/applications/Mixed.Case.desktop" "Mixed"
-XDG_DATA_HOME=$D/home XDG_DATA_DIRS=$D/sys QSRS_TEST_DIR=$D "$@"
+entry "$D/home/applications/Mixed.Case.desktop" "Volume Control" "Name[de]=Lautstärke"
+LC_MESSAGES=de_DE.UTF-8 XDG_DATA_HOME=$D/home XDG_DATA_DIRS=$D/sys QSRS_TEST_DIR=$D "$@"
