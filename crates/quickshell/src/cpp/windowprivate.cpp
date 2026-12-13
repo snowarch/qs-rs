@@ -1,6 +1,7 @@
 // The one place that needs Qt's private headers, so window.h and frameclock.h (included
 // across crates) stay on the public API.
 #include <QtGui/private/qwindow_p.h>
+#include <QtGui/qpa/qplatformwindow.h>
 #include <QtQuick/QQuickWindow>
 #include <QtQuick/private/qquickwindow_p.h>
 #include <QtQuick/private/qquickitem_p.h>
@@ -24,6 +25,13 @@ bool setWindowUpdatesEnabled(QQuickWindow* window, bool enabled) {
 	auto* d = QQuickWindowPrivate::get(window);
 	if (d->updatesEnabled == enabled) return false;
 	d->updatesEnabled = enabled;
+	// Wayland can re-expose a covered window while updates are disabled. Qt consumes
+	// its frame callback, skips the expose render, and leaves updateRequestPending
+	// set with no callback to deliver it. QWindow::requestUpdate then does nothing.
+	// Re-arm that existing request through QPA on resume; the platform still owns
+	// delivery and coalesces it with any frame callback that remains outstanding.
+	if (enabled && window->handle() && QWindowPrivate::get(window)->updateRequestPending)
+		window->handle()->requestUpdate();
 	return true;
 }
 
