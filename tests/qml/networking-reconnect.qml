@@ -44,8 +44,8 @@ ShellRoot {
                 if (link.ethernet || link.wifi || link.name !== "" || link.strength !== 0 || link.connectivity !== "unknown") { root.fail("stale link"); return }
                 root.step(3); root.phase++; break
             case 3:
-                if (Networking.backend !== NetworkBackendType.NetworkManager || devices.length !== 1) return
-                if (devices[0].name !== "wifi2" || !devices[0].connected || !Networking.wifiEnabled
+                if (Networking.backend !== NetworkBackendType.NetworkManager || devices.length !== 2) return
+                if (!devices.some(d => d.name === "wifi2" && d.connected) || !Networking.wifiEnabled
                     || Networking.connectivity !== NetworkConnectivity.Portal) { root.fail("replacement owner snapshot"); return }
                 if (link.ethernet || !link.wifi || !link.wifiDevice || link.name !== "Wi-Fi: profile" || link.strength !== 35 || link.connectivity !== "portal") { root.fail("wifi state"); return }
                 root.connectionChanges = 0
@@ -57,6 +57,10 @@ ShellRoot {
             case 5:
                 if (link.connectivity !== "limited") return
                 if (link.wifi || link.wifiStatus !== "limited" || link.strength !== 52 || root.connectionChanges !== 1) { root.fail("limited link"); return }
+                root.step(6); root.phase++; break
+            case 6:
+                if (link.name !== "USB") return
+                if (!link.ethernet || link.strength !== 52) { root.fail("switch primary to cable"); return }
                 console.log("NETWORK_RECONNECT_PASS")
                 Qt.exit(0)
             }

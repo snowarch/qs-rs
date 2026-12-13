@@ -203,21 +203,27 @@ QtObject {
         const wireless = _deviceOrder.filter(path => _objects[path]?.[_devIface]?.DeviceType === 2)
         const primary = _nm.PrimaryConnection ?? "/"
         const connected = wireless.filter(path => _objects[path][_devIface].State === 100)
-        const selected = connected.find(path => _objects[path][_devIface].ActiveConnection === primary) ?? connected[0]
         const states = wireless.map(path => Number(_objects[path][_devIface].State ?? 0))
         const connectivity = ["unknown", "none", "portal", "limited", "full"][_nm.Connectivity ?? 0] ?? "unknown"
         const enabled = Boolean(_nm.WirelessEnabled)
+        const connections = (_nm.ActiveConnections ?? []).map(path => ({ path, props: _objects[path]?.[_activeIface] })).filter(entry => entry.props)
+        const carriers = ["802-11-wireless", "802-3-ethernet"]
+        const skipped = ["vpn", "wireguard", "tun", "tap", "bridge", "loopback"]
+        // Keep the name, indicator and Details destination on the same physical connection.
+        const links = connections.filter(entry => carriers.includes(entry.props.Type) && entry.props.State === 2)
+        const carrier = links.find(entry => entry.path === primary)
+            ?? links.find(entry => entry.props.Default)
+            ?? links.find(entry => entry.props.Default6)
+            ?? links[0]
+            ?? connections.find(entry => !skipped.includes(entry.props.Type))
+        const selected = connected.find(path => _objects[path][_devIface].ActiveConnection === carrier?.path) ?? connected[0]
         const status = selected ? (connectivity === "limited" ? "limited" : "connected")
             : states.some(state => state > 30 && state < 100) ? "connecting"
             : wireless.length > 0 && (!enabled || states.every(state => state <= 20)) ? "disabled" : "disconnected"
         const ap = selected ? _objects[selected]?.[_wifiIface]?.ActiveAccessPoint : null
-        const connections = (_nm.ActiveConnections ?? []).map(path => ({ path, props: _objects[path]?.[_activeIface] })).filter(entry => entry.props)
-        const carriers = ["802-11-wireless", "802-3-ethernet"]
-        const skipped = ["vpn", "wireguard", "tun", "tap", "bridge", "loopback"]
-        const carrier = connections.find(entry => entry.path === primary && carriers.includes(entry.props.Type))
-            ?? connections.find(entry => carriers.includes(entry.props.Type))
-            ?? connections.find(entry => !skipped.includes(entry.props.Type))
-        const next = { ethernet: devices.some(dev => dev.DeviceType === 1 && dev.State === 100),
+        const ethernet = links.length ? carrier.props.Type === "802-3-ethernet"
+            : devices.some(dev => dev.DeviceType === 1 && dev.State === 100)
+        const next = { ethernet,
             wifi: status === "connected", wifiDevice: wireless.length > 0, wifiEnabled: enabled, wifiStatus: status,
             connectivity, name: String(carrier?.props.Id ?? ""),
             strength: selected ? Number(_objects[ap]?.[_apIface]?.Strength ?? 0) : 0 }

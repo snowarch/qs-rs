@@ -14,6 +14,7 @@ AP = NM + ".AccessPoint"
 PROPS = "org.freedesktop.DBus.Properties"
 LINK = ROOT + "/ActiveConnection/1"
 VPN = ROOT + "/ActiveConnection/2"
+CABLE = ROOT + "/ActiveConnection/3"
 ACCESS = ROOT + "/AccessPoint/1"
 NEARBY = ROOT + "/AccessPoint/2"
 
@@ -51,6 +52,13 @@ class Manager(dbus.service.Object):
             dbus.ObjectPath(VPN): {ACTIVE: {"Type": "vpn", "Id": "VPN", "State": dbus.UInt32(2)}}
         }
         if wireless:
+            objects[ROOT][NM].update(ActiveConnections=dbus.Array([VPN, CABLE, LINK], signature="o"),
+                                     PrimaryConnection=dbus.ObjectPath(LINK))
+            objects[dbus.ObjectPath(CABLE)] = {ACTIVE: {"Type": "802-3-ethernet", "Id": "USB", "State": dbus.UInt32(2)}}
+            objects[dbus.ObjectPath(ROOT + "/Devices/2")] = {
+                DEV: {"DeviceType": dbus.UInt32(1), "Interface": "usb0", "State": dbus.UInt32(100),
+                      "ActiveConnection": dbus.ObjectPath(CABLE), "AvailableConnections": dbus.Array([], signature="o")},
+                WIRED: {"Speed": dbus.UInt32(1000)}}
             for path, strength in [(ACCESS, 35), (NEARBY, 90)]:
                 objects[dbus.ObjectPath(path)] = {AP: {"Ssid": dbus.ByteArray(b"test"), "Mode": dbus.UInt32(2),
                                                       "Strength": dbus.Byte(strength)}}
@@ -76,6 +84,8 @@ class Mock(dbus.service.Object):
             access.PropertiesChanged(AP, {"Strength": dbus.Byte(52)}, [])
         elif step == 5:
             nm.PropertiesChanged(NM, {"Connectivity": dbus.UInt32(3)}, [])
+        elif step == 6:
+            nm.PropertiesChanged(NM, {"PrimaryConnection": dbus.ObjectPath(CABLE)}, [])
 
 
 DBusGMainLoop(set_as_default=True)
