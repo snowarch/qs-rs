@@ -23,6 +23,16 @@ iNiR's launcher runs Quickshell's `qs` only when that runtime is missing. iNiR v
 
 ## Numbers
 
+On 2026-12-13, **qs-rs 0.1.18** running iNiR 3.2.1 with factory Material used **478 MiB RSS,
+347 MiB PSS and 20 threads** in a `/proc` snapshot. The session ran on Niri inside virtual KWin
+at 1100×740, 60 Hz, scale 1, llvmpipe. The executable was 20.7 MB and the installed runtime
+directory was 197 MB by apparent size. [iNiR Files](https://github.com/snowarch/inir-files) runs
+in a separate process. Its memory is excluded.
+
+### Historical comparison · November 2026
+
+The following test used different versions and rendering conditions. Its ratios apply only to that run.
+
 iNiR on both runtimes, same factory config, each in its own headless KWin (qs-rs 0.1.9 and iNiR 3.1.2, 2026-11-14;
 one run from an empty cache, then three):
 
@@ -60,7 +70,7 @@ its Qt and WebEngine, 457 MB on disk.
 
 ## Status
 
-Everything iNiR uses works, all three families, as a daily session. Missing, because iNiR doesn't use them:
+iNiR uses the runtime for Material, iRiS, Waffle and NiHiL. Missing APIs include
 `IdleInhibitor`, `DataStream`, `SocketServer`, the widget wrappers; Hyprland is IPC only. Out of scope: I3/Sway,
 Greetd, X11.
 
