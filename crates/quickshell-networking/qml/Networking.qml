@@ -143,13 +143,18 @@ QtObject {
         d.mode = [WifiDeviceMode.Unknown, WifiDeviceMode.AdHoc, WifiDeviceMode.Station, WifiDeviceMode.AccessPoint, WifiDeviceMode.Mesh][mode] ?? WifiDeviceMode.Unknown
         d._lastScan = (w.LastScan ?? -1) >= 0 ? w.LastScan : -1
         const caps = w.WirelessCapabilities ?? 0
-        const groups = {}
-        const group = ssid => groups[ssid] ?? (groups[ssid] = { aps: [], settings: [] })
+        const groups = Object.create(null)
+        const group = ssid => groups[ssid] ?? (groups[ssid] = { ref: null, settings: [] })
         for (const path of w.AccessPoints ?? []) {
             const a = _objects[path]?.[_apIface]
             if (!a) continue
             const ssid = _utf8(a.Ssid)
-            if (ssid && a.Mode === 2) group(ssid).aps.push({ path, a })
+            if (!ssid || a.Mode !== 2) continue
+            // One reference per SSID. Keep the associated BSSID even if a neighbour is stronger.
+            const g = group(ssid)
+            if (!g.ref || path === w.ActiveAccessPoint
+                    || (g.ref.path !== w.ActiveAccessPoint && a.Strength > g.ref.a.Strength))
+                g.ref = { path, a }
         }
         for (const s of _deviceSettings(dp)) {
             const m = s._map, wl = m["802-11-wireless"]
@@ -157,7 +162,7 @@ QtObject {
             const ssid = _utf8(wl.ssid)
             if (ssid && (!wl.mode || wl.mode === "infrastructure")) group(ssid).settings.push(s)
         }
-        const visible = []
+        const visible = new Set()
         for (const ssid of Object.keys(d._nets)) {
             if (groups[ssid]) continue
             d._nets[ssid].destroy()
@@ -171,17 +176,18 @@ QtObject {
                 d._nets[ssid] = net
             }
             _applyNetwork(net, g.settings, active)
-            let ref = g.aps.find(x => x.path === w.ActiveAccessPoint) ?? null
-            for (const x of g.aps) if (!ref || x.a.Strength > ref.a.Strength) ref = x
+            const ref = g.ref
             net._referenceAp = ref?.path ?? ""
             net.signalStrength = ref ? ref.a.Strength / 100 : 0
             const refSettings = g.settings.find(s => s.dbusPath === net._referenceSettings)
             net.security = ref ? NmCore.security(caps, ref.a.Mode === 1, ref.a.Flags ?? 0, ref.a.WpaFlags ?? 0, ref.a.RsnFlags ?? 0)
                 : refSettings ? _settingsSecurity(refSettings._map) : WifiSecurityType.Unknown
-            if (d.scannerEnabled || net.state === ConnectionState.Connected || net.known) visible.push(ssid)
+            if (d.scannerEnabled || net.state === ConnectionState.Connected || net.known) visible.add(ssid)
         }
         // Networks keep the order they appeared in.
-        d._order = d._order.filter(s => visible.includes(s)).concat(visible.filter(s => !d._order.includes(s)))
+        const order = d._order.filter(ssid => visible.delete(ssid))
+        visible.forEach(ssid => order.push(ssid))
+        if (order.length !== d._order.length || order.some((s, i) => s !== d._order[i])) d._order = order
         const values = d._order.map(s => d._nets[s])
         if (values.length !== d.networks.values.length || values.some((n, i) => n !== d.networks.values[i])) d.networks.values = values
     }

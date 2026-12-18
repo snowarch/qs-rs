@@ -10,7 +10,7 @@ NetworkDevice {
     property int mode: WifiDeviceMode.Unknown
     property real _lastScan: -1
     property real _lastRequest: -1
-    property var _nets: ({})
+    property var _nets: Object.create(null)
     property var _order: []
 
     readonly property int _scanInterval: 10001
