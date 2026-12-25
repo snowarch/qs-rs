@@ -4,7 +4,9 @@
 // top-down (reloadRecursive from the root); ones created later reload on the next event loop
 // turn unless a parent reloads them first. The generation also owns upstream's event-loop driven
 // incubation controller, which async LazyLoaders need to make progress.
+#include <QtCore/QAbstractAnimation>
 #include <QtCore/QBasicTimer>
+#include <QtCore/QCoreApplication>
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
@@ -45,8 +47,17 @@ private:
 
 	void incubate() {
 		if (this->incubatingObjectCount() == 0) return;
-		this->incubateFor(10);
+		// With something moving, a batch leaves room for the frame it falls in: 10 ms of a 13 ms refresh dropped a
+		// third of the frames of the very animation that opens the panel being built.
+		this->incubateFor(this->moving() ? this->incubationTime : 10);
 		if (this->incubatingObjectCount() != 0) this->incubateLater();
+	}
+
+	bool moving() {
+		if (this->animations == nullptr) {
+			this->animations = QCoreApplication::instance()->findChild<QAnimationDriver*>(Qt::FindDirectChildrenOnly);
+		}
+		return this->animations != nullptr && this->animations->isRunning();
 	}
 
 	void updateIncubationTime() {
@@ -57,6 +68,7 @@ private:
 	}
 
 	QBasicTimer timer;
+	QPointer<QAnimationDriver> animations;
 	int incubationTime = 5;
 };
 
