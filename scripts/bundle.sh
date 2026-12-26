@@ -45,7 +45,8 @@ export CPLUS_INCLUDE_PATH="$STAGE/include${CPLUS_INCLUDE_PATH:+:$CPLUS_INCLUDE_P
 kde() {
     local repo=$1 tag=$2 src=$WORK/${1##*/}
     shift 2
-    clone "https://invent.kde.org/$repo.git" "$tag" "$src"
+    # KDE's official mirror: invent.kde.org answers 403 to CI now and then
+    clone "https://github.com/KDE/${repo#*/}.git" "$tag" "$src"
     quiet cmake -S "$src" -B "$src/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$STAGE" \
         -DCMAKE_PREFIX_PATH="$QT;$STAGE" -DBUILD_TESTING=OFF -DBUILD_QCH=OFF -DBUILD_PYTHON_BINDINGS=OFF \
         -DKDE_INSTALL_LIBDIR=lib -DKDE_INSTALL_QMLDIR=qml -DKDE_INSTALL_QTPLUGINDIR=plugins "$@"
