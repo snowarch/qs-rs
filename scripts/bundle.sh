@@ -4,7 +4,7 @@
 # Mesa, EGL, wayland, glibc, pam, pipewire, dbus, fontconfig stay the system's.
 #
 #   scripts/bundle.sh QT_DIR OUT_DIR
-#     QT_DIR   an official Qt build, e.g. aqt's <root>/6.12.0/linux_gcc_64 (private headers included)
+#     QT_DIR   an official Qt build, e.g. aqt's <root>/6.12.1/linux_gcc_64 (private headers included)
 #     OUT_DIR  gets qs-rs-<version>-x86_64.tar.gz and its .sha256 (build trees in OUT_DIR/.work); when QT_DIR has
 #              Qt WebEngine, also qs-rs-webengine-<version>-x86_64.tar.gz, unpacked over the first one
 #
