@@ -89,6 +89,7 @@ QtObject {
         return extra === undefined ? QuickshellCore.iconPath(icon) : QuickshellCore.iconPath(icon, extra)
     }
     function hasThemeIcon(icon) { return QuickshellCore.hasThemeIcon(icon) }
+    function heldModifiers() { return QuickshellCore.heldModifiers() }
     function hasVersion(major, minor, features) {
         return features === undefined ? QuickshellCore.hasVersion(major, minor) : QuickshellCore.hasVersion(major, minor, features)
     }

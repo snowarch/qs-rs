@@ -22,10 +22,12 @@ mod ffi {
         fn md5_hex(s: &QString) -> QString;
         #[namespace = "qsrs"]
         fn has_theme_icon(name: &QString) -> bool;
+        #[namespace = "qsrs"]
+        fn held_modifiers() -> i32;
         /// Registers `image://icon/...` on the engine.
         #[namespace = "qsrs"]
         fn install_image_providers(engine: Pin<&mut QQmlEngine>);
     }
 }
 
-pub use ffi::{has_theme_icon, install_image_providers, load_pixels, md5_hex, null_variant, qt_version};
+pub use ffi::{has_theme_icon, held_modifiers, install_image_providers, load_pixels, md5_hex, null_variant, qt_version};

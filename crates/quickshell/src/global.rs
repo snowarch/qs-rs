@@ -74,6 +74,9 @@ pub mod qobject {
         #[cxx_name = "hasThemeIcon"]
         fn has_theme_icon(self: &QuickshellGlobal, icon: &QString) -> bool;
         #[qinvokable]
+        #[cxx_name = "heldModifiers"]
+        fn held_modifiers(self: &QuickshellGlobal) -> i32;
+        #[qinvokable]
         #[cxx_name = "hasQtVersion"]
         fn has_qt_version(self: &QuickshellGlobal, major: i32, minor: i32) -> bool;
         #[qinvokable]
@@ -105,8 +108,10 @@ pub const COMPAT_VERSION: (i32, i32) = (0, 3);
 /// "field-corners": FieldRegion.cornerRadii, a radius per corner of every body.
 /// "ipc-call": the Quickshell.Io `Ipc` singleton; `Ipc.call(target, function, args)` runs an
 /// IpcHandler function in the shell's own process.
+/// "held-modifiers": Quickshell.heldModifiers(), the Qt.KeyboardModifiers down now, for a window
+/// that opened while a key was already held (Alt+Tab) and will see no event for it.
 /// "mpris-sync-position": MprisPlayer.syncPosition() asks the player for its position now.
-pub const FEATURES: &[&str] = &["webengine", "screencopy-luminance", "toplevel-capture", "niri-window-capture", "native-spring", "screencopy-source-rect", "field-region", "field-corners", "toplevel-image-copy", "ipc-call", "mpris-sync-position", "pipewire-node-state", "contour-region", "workspace-manager", "video-frame-relay", "network-link-state", "power-profile-state"];
+pub const FEATURES: &[&str] = &["webengine", "screencopy-luminance", "toplevel-capture", "niri-window-capture", "native-spring", "screencopy-source-rect", "field-region", "field-corners", "toplevel-image-copy", "ipc-call", "mpris-sync-position", "pipewire-node-state", "contour-region", "workspace-manager", "video-frame-relay", "network-link-state", "power-profile-state", "held-modifiers"];
 
 #[derive(Default)]
 pub struct QuickshellGlobalRust {}
@@ -233,6 +238,10 @@ impl qobject::QuickshellGlobal {
 
     fn has_theme_icon(&self, icon: &QString) -> bool {
         crate::util::has_theme_icon(icon)
+    }
+
+    fn held_modifiers(&self) -> i32 {
+        crate::util::held_modifiers()
     }
 
     fn has_qt_version(&self, major: i32, minor: i32) -> bool {

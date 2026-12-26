@@ -9,6 +9,7 @@
 #include <QtCore/QTimer>
 #include <QtCore/QVariant>
 #include <QtGui/QColor>
+#include <QtGui/QGuiApplication>
 #include <QtGui/QIcon>
 #include <QtGui/QImage>
 #include <QtGui/QImageReader>
@@ -30,6 +31,8 @@ inline QString md5_hex(const QString& s) {
 }
 
 inline bool has_theme_icon(const QString& name) { return QIcon::hasThemeIcon(name); }
+// What the compositor last said is held, with no key event needed.
+inline int held_modifiers() { return static_cast<int>(QGuiApplication::queryKeyboardModifiers()); }
 
 inline QDateTime datetime_from_ms(int64_t ms) { return QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(ms)); }
 

@@ -48,6 +48,7 @@ ShellRoot {
             root.check("dataDir", Quickshell.dataDir.indexOf("/quickshell/by-shell/") > 0)
             root.check("iconPath", Quickshell.iconPath("foo") === "image://icon/foo" && Quickshell.iconPath("foo", "bar") === "image://icon/foo?fallback=bar")
             root.check("hasVersion", Quickshell.hasVersion(0, 2) && !Quickshell.hasVersion(9, 0))
+            root.check("heldModifiers", Quickshell.hasVersion(0, 3, ["held-modifiers"]) && Quickshell.heldModifiers() === Qt.NoModifier)
             if (root.errors.length) console.log("FAILED: " + root.errors.join(", "))
             Qt.exit(root.errors.length ? 1 : 0)
         }
