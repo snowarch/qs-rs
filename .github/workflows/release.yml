@@ -34,7 +34,7 @@ jobs:
           sudo apt-get install -yq --no-install-recommends ninja-build meson patchelf clang lld libclang-dev \
             libwayland-dev wayland-protocols libffi-dev libexpat1-dev libpam0g-dev libpipewire-0.3-dev \
             libjemalloc-dev libxkbcommon-dev libegl-dev libgl-dev libvulkan-dev libdbus-1-dev libfontconfig-dev \
-            libfreetype-dev libglib2.0-0t64 libpulse0
+            libfreetype-dev libglib2.0-0t64 libpulse0 libva2 libva-drm2
       - name: qt
         run: |
           pipx run aqtinstall install-qt -O "$RUNNER_TEMP/qt" linux desktop "$QT_VERSION" linux_gcc_64 \

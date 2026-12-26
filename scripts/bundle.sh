@@ -136,8 +136,8 @@ lic() { local f; for f in "${@:2}"; do [ -e "$f" ] && { cp -a "$f" "$DEST/share/
 lic jemalloc /usr/share/doc/libjemalloc2/copyright /usr/share/licenses/jemalloc/COPYING
 lic libgomp /usr/share/doc/libgomp1/copyright /usr/share/licenses/libgomp
 cat >"$DEST/SOURCES" <<EOF
-qs-rs $VER for x86_64 with its own Qt: unpack it anywhere and run bin/qs. glibc, mesa, wayland, pam, pipewire,
-dbus and fonts come from the system.
+qs-rs $VER for x86_64 with its own Qt: unpack it anywhere and run bin/qs. glibc, mesa, wayland, libva, pam,
+pipewire, dbus and fonts come from the system.
 
 What lib/, plugins/ and qml/ carry is unmodified and linked dynamically; licenses in share/licenses. Sources:
 - qs-rs: this version's tag at https://github.com/snowarch/qs-rs
