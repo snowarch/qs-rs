@@ -1,8 +1,11 @@
 #pragma once
 // Small Qt helpers that cxx-qt-lib does not expose. Kept header-only and minimal.
+#include <QtCore/QCoreApplication>
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDateTime>
 #include <QtCore/QMetaObject>
+#include <QtCore/QSemaphore>
+#include <QtCore/QThread>
 #include <QtCore/QTimer>
 #include <QtCore/QVariant>
 #include <QtGui/QColor>
@@ -13,6 +16,8 @@
 #include <QtGui/QPixmap>
 #include <QtQml/QQmlEngine>
 #include <QtQuick/QQuickImageProvider>
+#include <atomic>
+#include <memory>
 #include "rust/cxx.h"
 
 namespace qsrs {
@@ -37,11 +42,40 @@ inline void schedule_clock(QObject* target, int32_t delayMs, uint64_t generation
 }
 
 // image://icon/<name>[?path=<dir>|?fallback=<name>], same scheme as Quickshell.
+//
+// An asynchronous Image asks from Qt's image thread, but the icon theme is one for the process and guards nothing: KDE's
+// loader read there while the GUI thread used it too took the shell down. The GUI thread always reads it.
 class IconImageProvider: public QQuickImageProvider {
+	std::shared_ptr<std::atomic_bool> closing;
+
 public:
-	IconImageProvider(): QQuickImageProvider(QQuickImageProvider::Pixmap) {}
+	explicit IconImageProvider(std::shared_ptr<std::atomic_bool> closing):
+	    QQuickImageProvider(QQuickImageProvider::Pixmap), closing(std::move(closing)) {}
 
 	QPixmap requestPixmap(const QString& id, QSize* size, const QSize& requestedSize) override {
+		QPixmap pixmap;
+		auto* app = QCoreApplication::instance();
+		if (!app || QThread::currentThread() == app->thread()) pixmap = read(id, requestedSize);
+		else {
+			struct Answer {
+				QSemaphore ready;
+				QPixmap pixmap;
+			};
+			auto answer = std::make_shared<Answer>();
+			QMetaObject::invokeMethod(app, [answer, id, requestedSize] {
+				answer->pixmap = read(id, requestedSize);
+				answer->ready.release();
+			}, Qt::QueuedConnection);
+			// The GUI thread waits for this one when it takes the engine down.
+			while (!answer->ready.tryAcquire(1, 20)) if (*closing) return {};
+			pixmap = answer->pixmap;
+		}
+		if (size) *size = pixmap.size();
+		return pixmap;
+	}
+
+private:
+	static QPixmap read(const QString& id, const QSize& requestedSize) {
 		QString iconName = id, fallbackName, path;
 		if (auto i = id.indexOf("?path="); i != -1) {
 			iconName = id.sliced(0, i);
@@ -69,13 +103,14 @@ public:
 			p.fillRect(w / 2, 0, w / 2, h / 2, QColor(0xd900d8));
 			p.fillRect(0, h / 2, w / 2, h / 2, QColor(0xd900d8));
 		}
-		if (size) *size = pixmap.size();
 		return pixmap;
 	}
 };
 
 inline void install_image_providers(QQmlEngine& engine) {
-	engine.addImageProvider("icon", new IconImageProvider());
+	auto closing = std::make_shared<std::atomic_bool>(false);
+	QObject::connect(&engine, &QObject::destroyed, [closing] { *closing = true; });
+	engine.addImageProvider("icon", new IconImageProvider(closing));
 }
 // ARGB pixels of an image file, optionally cropped and downscaled (keeping aspect) so neither side
 // exceeds `rescale`. Reentrant: safe to call from worker threads.
