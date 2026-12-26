@@ -70,7 +70,7 @@ its Qt and WebEngine, 457 MB on disk.
 
 ## Status
 
-iNiR uses the runtime for Material, iRiS, Waffle and NiHiL. Missing APIs include
+iNiR uses the runtime for all five families. Missing APIs include
 `IdleInhibitor`, `DataStream`, `SocketServer`, the widget wrappers; Hyprland is IPC only. Out of scope: I3/Sway,
 Greetd, X11.
 
