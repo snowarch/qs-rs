@@ -78,6 +78,13 @@ class UPower(Obj):
         pass
 
 
+class OtherService(dbus.service.Object):
+    """NetworkManager names its signals the same way, and the shell reads both over one connection."""
+    @dbus.service.signal("org.freedesktop.NetworkManager", signature="o")
+    def DeviceRemoved(self, path):
+        pass
+
+
 class Mock(dbus.service.Object):
     @dbus.service.method("org.qsrs.Mock", in_signature="i")
     def ProfileStep(self, step):
@@ -107,6 +114,7 @@ class Mock(dbus.service.Object):
     @dbus.service.method("org.qsrs.Mock", in_signature="i")
     def Step(self, step):
         if step == 1:
+            other.DeviceRemoved(dbus.ObjectPath(battery_path))
             upower.update({"OnBattery": dbus.Boolean(True)})
             battery.update({"Percentage": dbus.Double(40.0), "State": dbus.String("2")})
         elif step == 2:
@@ -140,6 +148,7 @@ profiles = Obj(bus, "/org/freedesktop/UPower/PowerProfiles", PP, {
 })
 legacy = Obj(bus, "/net/hadess/PowerProfiles", LEGACY, dict(profiles.props))
 mock = Mock(bus, "/org/qsrs/Mock")
+other = OtherService(bus, "/org/freedesktop/NetworkManager")
 names = [dbus.service.BusName(n, bus) for n in (UP, "org.qsrs.Mock")]
 if not os.environ.get("QSRS_POWER_ABSENT"):
     names.append(dbus.service.BusName(PP, bus))

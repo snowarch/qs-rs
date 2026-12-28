@@ -113,6 +113,9 @@ impl cxx_qt::Initialize for qobject::UPowerCore {
                     let msg = msg?;
                     let header = msg.header();
                     let (Some(member), Some(path)) = (header.member(), header.path()) else { continue };
+                    // The connection is shared and a well-known sender is not checked on this side: NetworkManager's
+                    // DeviceAdded arrives here too.
+                    let ours = header.interface().is_some_and(|i| i.as_str() == UPOWER);
                     match member.as_str() {
                         "PropertiesChanged" => {
                             let Ok((iface, changed, _)) = msg.body().deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>() else { continue };
@@ -125,12 +128,12 @@ impl cxx_qt::Initialize for qobject::UPowerCore {
                             };
                             props(key, json_of(&changed));
                         }
-                        "DeviceAdded" => {
+                        "DeviceAdded" if ours => {
                             if let Ok(p) = msg.body().deserialize::<OwnedObjectPath>() {
                                 fetch(p.to_string()).await;
                             }
                         }
-                        "DeviceRemoved" => {
+                        "DeviceRemoved" if ours => {
                             if let Ok(p) = msg.body().deserialize::<OwnedObjectPath>() {
                                 let p = p.to_string();
                                 let _ = qt.queue(move |this| this.device_removed(QString::from(&p)));
