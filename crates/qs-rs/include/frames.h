@@ -459,6 +459,9 @@ public:
 		QObject::connect(qApp, &QGuiApplication::screenAdded, this, watch);
 		QObject::connect(qApp, &QGuiApplication::screenRemoved, this, [] { fc::period_ns = driver_period_ns(); });
 		qApp->installEventFilter(this);
+		// It dies with the application, after the event dispatcher: animations still running would go back to Qt's own
+		// timer, which can no longer start.
+		QObject::connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { this->uninstall(); });
 	}
 
 	bool eventFilter(QObject* watched, QEvent* event) override {
